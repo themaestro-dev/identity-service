@@ -9,7 +9,7 @@
  *   PrincipalReinstated@1    it can act again (enabled, unlocked)
  *   PrincipalProfileChanged@1 a person changed a part of their own profile — which part, never its value
  *   SeatOccupancyChanged@1   a seat was granted to or revoked from a principal on an application
- *   SessionsRevoked@1        an administrator ended a person's sign-ins, on one client or on all: which, and how many
+ *   SessionsRevoked@1        a person's sign-ins ended — an administrator's, on one client or on all, or the person's own, on one client: which, and how many
  *   ApprovalRequested@1      a machine asked a named person to authorise acts (maestro ADR-0063)
  *   ApprovalAnswered@1       the person approved or refused the request
  *   ApprovalExpired@1        the request lapsed unanswered

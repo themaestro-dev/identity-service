@@ -10,6 +10,7 @@ import sessionRoutes from './routes/session-routes.js';
 import oauthRoutes from './routes/oauth-routes.js';
 import adminRoutes from './routes/admin-routes.js';
 import { createMeRouter } from './routes/me-routes.js';
+import { createConnectionRouter } from './routes/connection-routes.js';
 import { createApprovalRouter } from './routes/approval-routes.js';
 import { createPrincipalRouter } from './routes/principal-routes.js';
 import { warnIfNoAnswerClients } from './services/approvals.js';
@@ -83,6 +84,8 @@ async function bootstrap() {
   app.use('/oauth2', oauthRoutes);
   // The person's own routes (maestro ADR-0029): their name and preferences, with their own token. Before the
   // legacy `/v1` router, which owns nothing under `/v1/me`.
+  // A person's own assistants' sign-ins on one application, seen and ended with their own token (maestro ADR-0087 §4).
+  app.use('/v1/me/connections', createConnectionRouter({ store, verifyToken: verifyOwnToken, record: recordConfig }));
   app.use('/v1/me', createMeRouter({ store, verifyToken: verifyOwnToken, record: recordConfig }));
   // Approval requests (maestro ADR-0063): a machine asks a named person to authorise acts, the person answers
   // with their own token. Also before the legacy `/v1` router.

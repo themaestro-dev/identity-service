@@ -2,9 +2,10 @@ import { randomUUID, randomBytes } from 'crypto';
 import { CONFIG } from '../config.js';
 import { hashSecret } from '../utils/hash.js';
 import { rotateSigningKey, listPublicKeys } from '../utils/key-store.js';
+import { activeSessionsOf, endSessionsInBatches, SessionsCutShort } from './person-sessions.js';
 import { generateInviteCode, inviteCodeDigest, deriveInviteStatus } from './invites.js';
 import type { Logger } from '../utils/logger.js';
-import type { AppRole, AssignmentDocument, OAuthClientDocument, SessionDocument, UserDocument } from '../models/index.js';
+import type { AppRole, AssignmentDocument, OAuthClientDocument, UserDocument } from '../models/index.js';
 import { ConditionFailed, type Store, type Transaction } from '../db/index.js';
 import {
   ActRefused,
@@ -737,19 +738,7 @@ export function createAdminService(deps: AdminServiceDependencies) {
     const accessTokenLifetimeMinutes = Math.ceil(lifetimes.accessTokenTtlSec / 60);
     const at = nowFn();
 
-    // The person: a local login's `sub` is the user's id, a federated login's the provider's subject.
-    const subjects = [...new Set([user._id, ...user.identities.map((i) => i.subject)])];
-    const found = new Map<string, SessionDocument>();
-    for (const subject of subjects) {
-      for (const session of await store.sessions.listByPerson(subject, clientId)) found.set(session._id, session);
-    }
-    const since = new Date(at.getTime() - lifetimes.refreshTokenTtlSec * 1000);
-    for (const { sessionId } of await store.tokens.sessionsOfPersonSince(since, subjects, clientId)) {
-      if (found.has(sessionId)) continue;
-      const session = await store.sessions.get(sessionId);
-      if (session) found.set(session._id, session);
-    }
-    const active = [...found.values()].filter((s) => s.status === 'active' && s.expiresAt.getTime() > at.getTime());
+    const active = (await activeSessionsOf(store, user, at, lifetimes.refreshTokenTtlSec, clientId)).map((p) => p.session);
 
     const principal = recorder ? await ensureUserPrincipal(store, user) : null;
     const entry = (ended: number) => ({
@@ -796,30 +785,19 @@ export function createAdminService(deps: AdminServiceDependencies) {
         }]);
       }
     };
-    const BATCH = 50;
-    let endedSoFar = 0;
-    for (let i = 0; i < active.length; i += BATCH) {
-      const batch = active.slice(i, i + BATCH);
-      const last = i + BATCH >= active.length;
-      try {
-        await transact(async (tx) => {
-          for (const session of batch) store.sessions.endIn(tx, session._id, at);
-          if (last) await record(tx, active.length);
-        });
-      } catch (err) {
-        if (endedSoFar === 0) throw err; // nothing was ended, so nothing is owed a record
-        deps.logger?.error?.({ err, email: user.email, clientId, ended: endedSoFar, of: active.length }, 'revoke_sessions was cut short');
-        try {
-          await transact((tx) => record(tx, endedSoFar, active.length));
-        } catch (recordErr) {
-          deps.logger?.error?.({ err: recordErr, email: user.email, clientId, ended: endedSoFar }, 'revoke_sessions was cut short and its record could not be written');
-        }
+    try {
+      await endSessionsInBatches({
+        store, transact, logger: deps.logger, act: 'revoke_sessions', sessions: active, at,
+        record: (tx, ended, cutShortOf) => record(tx, ended, cutShortOf), context: { email: user.email, clientId }
+      });
+    } catch (err) {
+      if (err instanceof SessionsCutShort) {
         throw new AdminServiceError(
-          `Ended ${endedSoFar} of ${active.length} sessions before a write failed: the act was cut short (recorded for the ${endedSoFar} ended). Call again to end the rest.`,
+          `Ended ${err.ended} of ${err.of} sessions before a write failed: the act was cut short (recorded for the ${err.ended} ended). Call again to end the rest.`,
           500, 'sessions_partially_ended'
         );
       }
-      endedSoFar += batch.length;
+      throw err;
     }
     deps.logger?.info?.({ email: user.email, clientId, sessions: active.length }, 'admin revoked sessions');
     return result(active.length);

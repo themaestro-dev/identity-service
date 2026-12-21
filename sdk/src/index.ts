@@ -117,6 +117,25 @@ export interface UserTokenResponse {
   scope: string[];
 }
 
+/** A connector client of the token's application on which the person holds an active sign-in (US-0403). */
+export interface Connection {
+  /** The connector client's id. */
+  clientId: string;
+  /** The client's name, as the person sees it. */
+  name: string;
+  /** When the earliest of the person's active sign-ins on it began, ISO 8601. */
+  since: string;
+}
+
+export interface EndConnectionResult {
+  clientId: string;
+  /** How many sign-ins ended; 0 when there was none, and then nothing was ended. */
+  ended: number;
+  /** A token already issued is not recalled; this is how long one can still be good, at most. */
+  accessTokenLifetimeMinutes: number;
+  message: string;
+}
+
 interface RequestOptions {
   method: string;
   headers?: Record<string, string>;
@@ -303,6 +322,46 @@ export class ComponentAuthClient {
       body: body.toString(),
       skipDefaultAuth: true
     });
+  }
+
+  /**
+   * The person's own assistants' sign-ins on the application their token is for (maestro ADR-0087 §4,
+   * US-0403): each connector client (a public client bound to a resource) of that application on which
+   * they hold an active sign-in — never another person's, never a client of another application.
+   * `token` is the person's own access token from the application's sign-in (not a workload's or an
+   * agent's, and not a connector client's own). `GET /v1/me/connections`.
+   */
+  async listConnections(token: string): Promise<Connection[]> {
+    const response = await this.request<{ connections: Array<{ client_id: string; name: string; since: string }> }>(
+      `${this.baseUrl}/v1/me/connections`,
+      { method: 'GET', headers: this.bearer(token), skipDefaultAuth: true }
+    );
+    return response.connections.map((c) => ({ clientId: c.client_id, name: c.name, since: c.since }));
+  }
+
+  /**
+   * End every active sign-in of the person's on one connector client (US-0403): no refresh on it succeeds
+   * after. A token already issued is not recalled; the answer says how long it can last at most.
+   * `DELETE /v1/me/connections/{clientId}`. Refused (404) for a client that is not a connector client of
+   * the token's application.
+   */
+  async endConnection(token: string, clientId: string): Promise<EndConnectionResult> {
+    if (!clientId) throw new Error('clientId is required to end a connection');
+    const response = await this.request<{ client_id: string; ended: number; access_token_lifetime_minutes: number; message: string }>(
+      `${this.baseUrl}/v1/me/connections/${encodeURIComponent(clientId)}`,
+      { method: 'DELETE', headers: this.bearer(token), skipDefaultAuth: true }
+    );
+    return {
+      clientId: response.client_id,
+      ended: response.ended,
+      accessTokenLifetimeMinutes: response.access_token_lifetime_minutes,
+      message: response.message
+    };
+  }
+
+  private bearer(token: string): Record<string, string> {
+    if (!token) throw new Error("a person's access token is required");
+    return { Authorization: `Bearer ${token}` };
   }
 
   /**
