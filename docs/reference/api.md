@@ -434,6 +434,73 @@ Content-Type: application/json
 
 ---
 
+## `GET /v1/me/connections` and `DELETE /v1/me/connections/{clientId}` — a person's own assistants' sign-ins
+
+A person sees which of their own assistants are signed in to an application, and ends one, with the token they
+already hold from that application's sign-in (maestro ADR-0087 §4, US-0403). It is the person's own act: no
+product holds a right to end anyone else's, and the administrator's `revoke_sessions`
+([below](#ending-a-persons-sessions)) is unchanged.
+
+- **Authentication**: `Authorization: Bearer <access token>` — the person's own user token, issued by this realm
+  for an application (its `aud` is that application's audience, and its `azp` a client of that application),
+  never a workload's or an agent's (`cid`, or a principal that is not a human), and never the token a
+  connector client was issued (it is good at its resource and nowhere else, so this service refuses it).
+- **Which application**: the one the token's `azp` client belongs to. A *connector client* of it is a public
+  client of that application that is bound to a resource (`resources`, US-0381) — what an assistant signs in at.
+  Nothing else is listed or ended: not another person's sign-in, not a client of another application, not a
+  confidential client, not the application's plain web client.
+
+`GET` answers, `Cache-Control: no-store`:
+
+```json
+{ "connections": [ { "client_id": "connector-a", "name": "Claude", "since": "2026-12-01T10:00:00.000Z" } ] }
+```
+
+One entry for each connector client on which the person holds an active (not ended, not expired) sign-in:
+the client's id, its name, and when the earliest of their active sign-ins on it began; oldest first.
+
+`DELETE /v1/me/connections/{clientId}` ends **every active sign-in of the person on that client**; their
+sign-ins on other clients are untouched. A refresh checks its session, so **no refresh on it succeeds after**
+(`invalid_grant`). The answer:
+
+```json
+{ "client_id": "connector-a", "ended": 2, "access_token_lifetime_minutes": 15, "message": "Ended 2 sign-ins: …" }
+```
+
+**An access token already issued is not recalled**: it stays good until it expires, at most
+`access_token_lifetime_minutes` (`OAUTH_ACCESS_TOKEN_TTL_SEC`, rounded up). `ended` is `0` when they had none
+on that client, and then nothing was ended.
+
+- **Audited and recorded as the person's own.** A call leaves one audit-log entry (`connection.end`,
+  `DELETE /v1/me/connections/{clientId}`, `targetType` `user`, `principalSubject` the person's `sub`, no
+  `principalClientId`; `meta` the acting principal, the person's principal id, the application, the client, the
+  count, and `own: true`) and, with the record wired, one `SessionsRevoked` event (`scope` `client`; the person
+  as subject and actor, in the `self` seat), written in the transaction that ends the last of the sessions;
+  a call that finds none leaves its entry with a count of 0 and no event. A batch that fails after earlier
+  ones ended theirs is recorded for what ended, and the call answers `500 sessions_partially_ended`: call again.
+- **How the sessions are found**: as for `revoke_sessions` (below), the sessions' index by person and client,
+  and the older-sessions path through the refresh tokens, which `GET` reads for every client of the person.
+
+- **Bounded.** Both routes read the older-sessions path, whose cost grows with the realm, so a call is counted
+  before it does anything: per IP (`CONNECTIONS_REQUESTS_PER_IP_PER_MINUTE`, 60) and in all
+  (`CONNECTIONS_REQUESTS_GLOBAL_PER_MINUTE`, 300) before the token is checked, and per person, `GET` and `DELETE`
+  together (`CONNECTIONS_REQUESTS_PER_PERSON_PER_MINUTE`, 20) after it. Over a limit the answer is
+  `429 slow_down` with `Retry-After`, and nothing was read, ended or recorded.
+
+SDK: `listConnections(token)` and `endConnection(token, clientId)` of `@themaestro-dev/identity-service-sdk`.
+
+### Errors
+
+- `401` – no bearer token, or one this service cannot verify, has expired, or was issued to a connector client.
+- `403` – a workload's or an agent's token; a token that names no client or whose `aud` is not its client's
+  application's audience; a token naming no active user of this realm.
+- `404` (`DELETE`) – no connector client `{clientId}` in the token's application — the same answer for a
+  client of another application, a client that is not a connector client, and one that does not exist.
+- `429 slow_down` – over a limit above.
+- `500 sessions_partially_ended` (`DELETE`) – see above.
+
+---
+
 ## `GET /principals/{prn}/email` — a person's email, for a service granted it
 
 A service that has been granted it reads one **human principal's email** (`prn-h-…`), and nothing else about

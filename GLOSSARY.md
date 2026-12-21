@@ -118,6 +118,12 @@ Terms where identity-service's business language and code diverge, or that a con
   never outlive their session; revoking the session (`status: revoked`) kills refresh. `/oauth2/revoke` ends
   the one a refresh token names; the management plane's `revoke_sessions` ends a person's sessions on one
   client or on all, without any refresh token (an access token already issued stays good until it expires).
+  A person ends their own sign-ins on one connector client with their own token (`DELETE /v1/me/connections/{clientId}`, US-0403).
+
+- **Connector client / connection** — a *connector client* is a public client of an application that is bound to
+  a resource (`resources`): the client an assistant signs in at. A person's *connection* is their active
+  sign-in on one of them; `GET /v1/me/connections` lists them for the application their token is for and
+  `DELETE /v1/me/connections/{clientId}` ends them (US-0403).
 
 - **Refresh token** — an opaque, high-entropy, single-use (rotating) token. Only its SHA-256 hash is
   stored; presenting it mints a fresh access + refresh pair while its session is active.

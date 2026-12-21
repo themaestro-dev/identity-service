@@ -122,6 +122,18 @@ export const CONFIG = {
       perClientPerMinute: toNumber(process.env.PRINCIPAL_EMAIL_REQUESTS_PER_CLIENT_PER_MINUTE, 30)
     }
   },
+  // `GET /v1/me/connections` and `DELETE /v1/me/connections/{clientId}` (maestro US-0403): a person's own
+  // calls. Each reads the older-sessions path, which reads every refresh token issued in the refresh
+  // window, so any signed-in person could drive that cost: bound it. Per IP and global run before the
+  // token check (as the management plane's do), per person after it. A person looking at a screen asks a
+  // few times a minute; these are ceilings on abuse, not a throttle a working caller should feel.
+  connections: {
+    rateLimit: {
+      perIpPerMinute: toNumber(process.env.CONNECTIONS_REQUESTS_PER_IP_PER_MINUTE, 60),
+      globalPerMinute: toNumber(process.env.CONNECTIONS_REQUESTS_GLOBAL_PER_MINUTE, 300),
+      perPersonPerMinute: toNumber(process.env.CONNECTIONS_REQUESTS_PER_PERSON_PER_MINUTE, 20)
+    }
+  },
   // Remote MCP transport (ADR-0009 Phase 1): the management MCP server exposed in-process over MCP
   // Streamable HTTP as an OAuth-protected resource, so agents connect with a bearer admin token instead
   // of SSH+stdio. Same admin-auth + audit path as /admin/v1 and the stdio server. `resourceUrl` is the
