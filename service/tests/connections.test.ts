@@ -100,7 +100,7 @@ async function seed() {
   }
 }
 
-async function start(withRecord: boolean) {
+async function start(withRecord: boolean, rateLimit?: { perIpPerMinute: number; globalPerMinute: number; perPersonPerMinute: number }) {
   db = await testStore(RECORD.workspaceId);
   holder.store = db.store;
   holder.oauthServer = createOAuthServer({ store: db.store, logger: { info: () => {}, error: () => {} } as never });
@@ -116,7 +116,7 @@ async function start(withRecord: boolean) {
   app.use(express.urlencoded({ extended: false }));
   app.use(express.json());
   app.use('/oauth2', oauthRoutes);
-  app.use('/v1/me/connections', createConnectionRouter({ store: db.store, verifyToken: verifyOwnToken, record }));
+  app.use('/v1/me/connections', createConnectionRouter({ store: db.store, verifyToken: verifyOwnToken, record, rateLimit }));
   await new Promise<void>((resolve) => { httpServer = app.listen(0, '127.0.0.1', () => resolve()); });
   base = `http://127.0.0.1:${(httpServer.address() as AddressInfo).port}`;
 }
@@ -486,5 +486,80 @@ describe('AC-5 · revoke_sessions and the other routes behave as before', () => 
     expect((await db.store.audit.latest(20)).filter((e) => e.action === 'session.revoke')).toHaveLength(1);
     // and the person's list no longer shows it
     expect(await clientIds(web.accessToken)).toEqual([]);
+  });
+});
+
+// --- the limits -------------------------------------------------------------------------------------
+
+describe('both routes are bounded: the older-sessions read costs the realm, and any signed-in person may call them', () => {
+  const restart = async (rateLimit: { perIpPerMinute: number; globalPerMinute: number; perPersonPerMinute: number }) => {
+    await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+    await db.drop();
+    await start(true, rateLimit);
+  };
+
+  it('the defaults are ceilings on abuse: 20 a minute for one person, 60 for one address, 300 in all', async () => {
+    expect(CONFIG.connections.rateLimit).toEqual({ perIpPerMinute: 60, globalPerMinute: 300, perPersonPerMinute: 20 });
+  });
+
+  it('answers 429 over a person\'s limit, on both routes together, and a DELETE then ends nothing and writes nothing', async () => {
+    await restart({ perIpPerMinute: 1000, globalPerMinute: 1000, perPersonPerMinute: 3 });
+    const web = await signIn('web');
+    const a = await signIn('connector-a');
+    expect((await list(web.accessToken)).status).toBe(200);
+    expect((await list(web.accessToken)).status).toBe(200);
+    expect((await list(web.accessToken)).status).toBe(200);
+
+    const blockedList = await list(web.accessToken);
+    expect(blockedList.status).toBe(429);
+    expect(blockedList.headers.get('retry-after')).toBeTruthy();
+    expect(await blockedList.json()).toMatchObject({ error: 'slow_down' });
+
+    const blockedEnd = await end('connector-a', web.accessToken);
+    expect(blockedEnd.status).toBe(429);
+    expect((await refreshOutcome(a)).status).toBe(200); // not ended
+    expect(await audit()).toEqual([]);
+    expect(await revokedEvents()).toEqual([]);
+    // and an end of nothing is bounded the same way: it did not reach its audit entry either
+    expect((await end('connector-b', web.accessToken)).status).toBe(429);
+    expect(await audit()).toEqual([]);
+  });
+
+  it('counts one person\'s calls, not another\'s', async () => {
+    await restart({ perIpPerMinute: 1000, globalPerMinute: 1000, perPersonPerMinute: 2 });
+    const mine = await signIn('web');
+    const theirs = await signIn('web', 'other@example.test');
+    await list(mine.accessToken);
+    await list(mine.accessToken);
+    expect((await list(mine.accessToken)).status).toBe(429);
+    expect((await list(theirs.accessToken)).status).toBe(200);
+  });
+
+  it('answers 429 over an address\'s or the whole service\'s limit before the token is checked', async () => {
+    await restart({ perIpPerMinute: 2, globalPerMinute: 1000, perPersonPerMinute: 1000 });
+    const web = await signIn('web');
+    expect((await list(web.accessToken)).status).toBe(200);
+    expect((await list('not-a-token')).status).toBe(401);
+    expect((await list('not-a-token')).status).toBe(429);
+    expect((await end('connector-a', web.accessToken)).status).toBe(429);
+
+    await restart({ perIpPerMinute: 1000, globalPerMinute: 1, perPersonPerMinute: 1000 });
+    const web2 = await signIn('web');
+    expect((await list(web2.accessToken)).status).toBe(200);
+    expect((await list(web2.accessToken)).status).toBe(429);
+  });
+
+  it('lets the person ask again once the window has passed', async () => {
+    await restart({ perIpPerMinute: 1000, globalPerMinute: 1000, perPersonPerMinute: 1 });
+    const web = await signIn('web');
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      expect((await list(web.accessToken)).status).toBe(200);
+      expect((await list(web.accessToken)).status).toBe(429);
+      vi.setSystemTime(Date.now() + 61_000);
+      expect((await list(web.accessToken)).status).toBe(200);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

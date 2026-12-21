@@ -6,14 +6,21 @@
  * workload or an agent, an expired one, or one issued for anything but an application's sign-in is refused
  * (`services/connections.ts` says what is asked of it). Mounted under `/v1/me` beside the person's name and
  * preferences, and, like them, never the administrator's plane: `revoke_sessions` is not touched.
+ *
+ * Both routes read the older-sessions path (`db/tokens.ts`), whose cost grows with the realm, and any signed-in
+ * person may call them, so they are bounded (`utils/rate-limit.ts`): per IP and in all before the token is
+ * checked, and per person after it. A call over a limit is a 429 that has done nothing: no read of sessions,
+ * no end, no audit entry.
  */
-import express, { type Request, type Response } from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import type { JWTPayload } from 'jose';
 import type { Store } from '../db/index.js';
 import { bearerToken } from '../core/own-token.js';
+import { CONFIG } from '../config.js';
 import { ActRefused, type RecordConfig } from '../record/index.js';
 import { ConnectionError, createConnectionsService, type ConnectionsCaller, type ConnectionsService } from '../services/connections.js';
 import logger from '../utils/logger.js';
+import { createRateLimiter } from '../utils/rate-limit.js';
 
 export interface ConnectionRouterDependencies {
   store: Store;
@@ -22,6 +29,8 @@ export interface ConnectionRouterDependencies {
   record?: RecordConfig;
   /** Built from `store` and `record` when absent. */
   connections?: ConnectionsService;
+  /** Defaults to `CONFIG.connections.rateLimit`. */
+  rateLimit?: { perIpPerMinute: number; globalPerMinute: number; perPersonPerMinute: number };
 }
 
 const refuse = (res: Response, status: number, error: string, description: string) =>
@@ -31,24 +40,33 @@ export function createConnectionRouter(deps: ConnectionRouterDependencies) {
   const router = express.Router();
   const service = deps.connections ?? createConnectionsService({ store: deps.store, now: deps.now, logger, record: deps.record });
 
-  /** The caller the bearer token names, or the response already sent. */
-  async function caller(req: Request, res: Response): Promise<ConnectionsCaller | null> {
+  const limits = deps.rateLimit ?? CONFIG.connections.rateLimit;
+  // Before the token check: the signature check is the first cost worth bounding.
+  router.use(createRateLimiter({ limit: limits.perIpPerMinute, globalLimit: limits.globalPerMinute }));
+  // After it, per person (their user id, however many addresses they call from).
+  const perPerson = createRateLimiter({
+    limit: limits.perPersonPerMinute,
+    globalLimit: Number.MAX_SAFE_INTEGER,
+    key: (_req, res) => String((res.locals.who as ConnectionsCaller).user._id)
+  });
+
+  /** The caller the bearer token names, kept in `res.locals.who`, or the response already sent. */
+  async function authenticate(req: Request, res: Response, next: NextFunction): Promise<void> {
     const token = bearerToken(req.headers.authorization);
-    if (!token) { refuse(res, 401, 'unauthorized', 'Bearer token required'); return null; }
+    if (!token) return void refuse(res, 401, 'unauthorized', 'Bearer token required');
     let claims: JWTPayload;
     try {
       claims = await deps.verifyToken(token);
     } catch (err) {
       logger.warn({ err }, 'connections: token verification failed');
-      refuse(res, 401, 'unauthorized', 'Invalid or expired token');
-      return null;
+      return void refuse(res, 401, 'unauthorized', 'Invalid or expired token');
     }
     try {
-      return await service.identify(claims);
+      res.locals.who = await service.identify(claims);
     } catch (err) {
-      fail(res, err);
-      return null;
+      return void fail(res, err);
     }
+    next();
   }
 
   function fail(res: Response, err: unknown) {
@@ -59,9 +77,8 @@ export function createConnectionRouter(deps: ConnectionRouterDependencies) {
     return refuse(res, 500, 'server_error', 'Internal Server Error');
   }
 
-  router.get('/', async (req: Request, res: Response) => {
-    const who = await caller(req, res);
-    if (!who) return;
+  router.get('/', authenticate, perPerson, async (_req: Request, res: Response) => {
+    const who = res.locals.who as ConnectionsCaller;
     try {
       const connections = await service.listConnections(who);
       res.set('Cache-Control', 'no-store');
@@ -69,9 +86,8 @@ export function createConnectionRouter(deps: ConnectionRouterDependencies) {
     } catch (err) { return fail(res, err); }
   });
 
-  router.delete('/:clientId', async (req: Request, res: Response) => {
-    const who = await caller(req, res);
-    if (!who) return;
+  router.delete('/:clientId', authenticate, perPerson, async (req: Request, res: Response) => {
+    const who = res.locals.who as ConnectionsCaller;
     try {
       const r = await service.endConnection(who, req.params.clientId ?? '');
       res.set('Cache-Control', 'no-store');

@@ -481,6 +481,12 @@ on that client, and then nothing was ended.
 - **How the sessions are found**: as for `revoke_sessions` (below), the sessions' index by person and client,
   and the older-sessions path through the refresh tokens, which `GET` reads for every client of the person.
 
+- **Bounded.** Both routes read the older-sessions path, whose cost grows with the realm, so a call is counted
+  before it does anything: per IP (`CONNECTIONS_REQUESTS_PER_IP_PER_MINUTE`, 60) and in all
+  (`CONNECTIONS_REQUESTS_GLOBAL_PER_MINUTE`, 300) before the token is checked, and per person, `GET` and `DELETE`
+  together (`CONNECTIONS_REQUESTS_PER_PERSON_PER_MINUTE`, 20) after it. Over a limit the answer is
+  `429 slow_down` with `Retry-After`, and nothing was read, ended or recorded.
+
 SDK: `listConnections(token)` and `endConnection(token, clientId)` of `@themaestro-dev/identity-service-sdk`.
 
 ### Errors
@@ -490,6 +496,7 @@ SDK: `listConnections(token)` and `endConnection(token, clientId)` of `@themaest
   application's audience; a token naming no active user of this realm.
 - `404` (`DELETE`) – no connector client `{clientId}` in the token's application — the same answer for a
   client of another application, a client that is not a connector client, and one that does not exist.
+- `429 slow_down` – over a limit above.
 - `500 sessions_partially_ended` (`DELETE`) – see above.
 
 ---
