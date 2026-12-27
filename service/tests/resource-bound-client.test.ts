@@ -289,7 +289,7 @@ describe('AC-7 · a token for workspace A is good for workspace A only', () => {
     // Even as an operator: the role is the application's, the token is not good here.
     CONFIG.admin.operatorRoles.push('operator');
     try {
-      await expect(verifyAdminToken(access_token)).rejects.toThrow();
+      await expect(verifyAdminToken(access_token, { method: 'GET', path: '/admin/v1/stats' })).rejects.toThrow();
     } finally {
       CONFIG.admin.operatorRoles.pop();
     }

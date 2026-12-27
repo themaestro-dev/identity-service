@@ -55,4 +55,9 @@ describe.skipIf(!hasRepoTree)('deployment config actually reaches the container'
   it('forwards APPROVAL_ANSWER_CLIENTS, without which no approval request can be answered', () => {
     expect(interpolatedByCompose().has('APPROVAL_ANSWER_CLIENTS')).toBe(true);
   });
+
+  // Unset does not refuse: a dropped value leaves every client's operator token accepted (US-0423).
+  it('forwards ADMIN_OPERATOR_CLIENTS, whose absence accepts an operator token of any client', () => {
+    expect(interpolatedByCompose().has('ADMIN_OPERATOR_CLIENTS')).toBe(true);
+  });
 });

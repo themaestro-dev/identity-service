@@ -69,6 +69,8 @@ services:
       # Operator-login (ADR-0010): user tokens whose `roles` include one of these are accepted by the
       # management plane as a per-actor operator principal. Matches the `operators` tenant in seed.yaml.
       ADMIN_OPERATOR_ROLES: ${ADMIN_OPERATOR_ROLES:-platform_admin}
+      # The clients whose person's tokens carry operator authority; unset = any client's.
+      ADMIN_OPERATOR_CLIENTS: ${ADMIN_OPERATOR_CLIENTS:-}
       # Remote MCP transport (ADR-0009). MCP_RESOURCE_URL overrides the default (AUTH_JWT_ISSUER/mcp) with
       # the dedicated origin; audience-binding (RFC 8707) then requires a token minted for that resource.
       # Empty MCP_RESOURCE_URL falls back to the app default.

@@ -141,7 +141,7 @@ The token also carries the person's **maestro principal**
 |---|---|
 | `prn` | the user's maestro principal id — `prn-h-…`, minted by identity-service when the user was created (backfilled on first use for older accounts) and stable for life, whichever IdP asserted the `sub`. This is the id maestro's record names; a consumer that keeps a principal registry should key it on `prn`, not on `(iss, sub)` |
 | `principal_kind` | always `human` on a user token |
-| `azp` | the id of the client the token was issued to (OIDC's authorized party), on every grant that issues a user token (authorization code, password, refresh). A service can tell the console's token from an MCP bridge's by it: `POST /v1/approvals/{id}/approve` and `…/refuse` answer only a token whose `azp` is one of `APPROVAL_ANSWER_CLIENTS`. `azp` says which client the token was issued to, not who holds it: on the password grant a public client is not authenticated, so anyone with the person's password can name it and get a token that answers — name in `APPROVAL_ANSWER_CLIENTS` a client only the console can obtain tokens for (`authorization_code`, redirect URIs on the console's origin, is the strong form; a client that allows the password grant narrows the check to "whoever holds the person's password"), and a token issued to another client (a bridge, a CLI) never answers. A user token never carries `cid` (that marks a machine token); a token issued before the claim existed names no client |
+| `azp` | the id of the client the token was issued to (OIDC's authorized party), on every grant that issues a user token (authorization code, password, refresh). A service can tell the console's token from an MCP bridge's by it: `POST /v1/approvals/{id}/approve` and `…/refuse` answer only a token whose `azp` is one of `APPROVAL_ANSWER_CLIENTS`, and the management plane honours an operator role only from a client in `ADMIN_OPERATOR_CLIENTS`, when that is set. `azp` says which client the token was issued to, not who holds it: on the password grant a public client is not authenticated, so anyone with the person's password can name it and get a token that answers — name in `APPROVAL_ANSWER_CLIENTS` a client only the console can obtain tokens for (`authorization_code`, redirect URIs on the console's origin, is the strong form; a client that allows the password grant narrows the check to "whoever holds the person's password"), and a token issued to another client (a bridge, a CLI) never answers. A user token never carries `cid` (that marks a machine token); a token issued before the claim existed names no client |
 | `name` | what the person is called, when they have set one with `PUT /v1/me` (maestro ADR-0062 §2); a person with none has a token with no `name` claim. Carried by every grant that issues a user token, and re-read at every refresh, so a changed name reaches the next token |
 
 Oversight level is **never** a token claim — a consumer reads it from seat occupancy at the act, so a
@@ -677,12 +677,21 @@ and the [admin console](../../console/README.md) all sit on the same service lay
     claim is app-scoped: `platform_admin` is a role in the **`identity-console`** application's catalogue,
     and the operator holds an `identity-console` assignment granting it (folding ADR-0010). This is how the
     admin console attributes each action to a **human** (the audit `principalSubject` is the operator's `sub`).
+    Where **`ADMIN_OPERATOR_CLIENTS`** names client ids (comma-separated), the token's `azp` must also be one of
+    them: an operator role in a token issued to any other client, or in one naming none, is `403 forbidden`
+    with an `error_description` naming the setting. The refusal is one audit-log entry (`action`
+    `operator.refused`, `status` 403, the person as `principalSubject`, the client in `meta.client`). The MCP
+    transports apply the same rule; the stdio server, whose token is read at start, does not start. **Set it**
+    ([deployment configuration](../guides/tenant-config.md#naming-the-clients-an-operator-signs-in-with)):
+    unset, operator tokens are accepted from any client, and the start-up log says so once. Machine
+    principals are not affected.
 - The superscope **`admin`** (configurable via `ADMIN_API_SCOPE`) satisfies any admin route. For
   least-privilege agents, granular per-area scopes also satisfy their own routes:
   `admin:clients`, `admin:users`, `admin:keys`, `admin:stats`. (Operator principals are
   granted the superscope.)
 - Missing/invalid/expired token → `401 unauthorized`; a valid token that is neither an admin-scoped
-  machine token nor an operator-role user token, or one lacking the required scope → `403 forbidden`.
+  machine token nor an operator-role user token, an operator-role token of a client not named in
+  `ADMIN_OPERATOR_CLIENTS`, or one lacking the required scope → `403 forbidden`.
 - Every **mutation** is written to the append-only `audit_logs` collection (principal, action, method,
   path, target, status).
 - The whole plane is **rate-limited** — per client IP (`ADMIN_API_REQUESTS_PER_MINUTE`, default 300) and

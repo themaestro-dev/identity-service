@@ -111,6 +111,16 @@ service layer (`service/src/services/admin.ts`):
 - **MCP server** (`service/src/mcp/server.ts`) — the same operations as agent tools over stdio JSON-RPC.
 - **Admin console** (`console/`) — a thin server-side Next.js client over the HTTP API.
 
+A person can act on the plane too, as an **operator** (ADR-0010): their user token's `roles` holds an operator
+role (`ADMIN_OPERATOR_ROLES`). **`ADMIN_OPERATOR_CLIENTS`** adds which clients that authority is honoured
+from (maestro ADR-0088 §2): set, the token's `azp` must be one of them, else the call is refused `403` on
+every face of the plane and the refusal is written to the audit log. The reason is that a role comes from each
+application's own catalogue (ADR-0019) while the plane is the whole realm's: without the list, any
+product that names a role `platform_admin`, or a person's assistant through a client of its own, would act as
+the realm's operator. The list is also what lets a product's console carry the operator's own token here. It
+is empty by default, which keeps the earlier behaviour and is said in the log at start; a deployment should
+set it ([deployment configuration](../guides/tenant-config.md#naming-the-clients-an-operator-signs-in-with)).
+
 The plane reuses the **idempotent service layer** the seed loader already uses, so an API call and a
 re-seed converge on the same state. Admin principals authenticate as ordinary `client_credentials`
 clients whose token carries an `admin` scope (or a granular `admin:<area>` scope for least-privilege

@@ -105,7 +105,7 @@ async function authenticate(req: Request, res: Response, next: NextFunction): Pr
   const token = bearer(req);
   if (!token) return challenge(res, 401, 'unauthorized', 'Bearer admin token required');
   try {
-    const principal = await verifyAdminToken(token);
+    const principal = await verifyAdminToken(token, { method: req.method, path: req.originalUrl });
     if (!hasResourceAudience(token)) {
       return challenge(res, 401, 'invalid_token', `Token audience must include the MCP resource ${CONFIG.mcp.resourceUrl} (request it via a resource parameter at /oauth2/token)`);
     }

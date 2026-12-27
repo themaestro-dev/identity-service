@@ -25,7 +25,7 @@ async function main(): Promise<void> {
   }
   let principal: AdminPrincipal;
   try {
-    principal = await verifyAdminToken(token);
+    principal = await verifyAdminToken(token, { method: 'MCP', path: 'stdio' });
   } catch (err) {
     logger.error({ err }, 'admin token rejected — cannot start MCP server');
     process.exit(1);

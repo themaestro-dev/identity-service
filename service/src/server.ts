@@ -15,6 +15,7 @@ import { createApprovalRouter } from './routes/approval-routes.js';
 import { createPrincipalRouter } from './routes/principal-routes.js';
 import { warnIfNoAnswerClients } from './services/approvals.js';
 import { verifyOwnToken } from './core/own-token.js';
+import { warnIfAnyClientMayOperate } from './core/admin-auth.js';
 import passwordRoutes from './routes/password-routes.js';
 import { buildCorsOptions, corsErrorHandler, selfOrigins, isBrowserSameOriginRequest } from './utils/cors.js';
 import { listPublicKeys, ensureActiveSigningKey } from './utils/key-store.js';
@@ -131,6 +132,7 @@ async function bootstrap() {
   }
 
   warnIfNoAnswerClients(logger);
+  warnIfAnyClientMayOperate(logger);
 
   let server: Server;
 

@@ -211,7 +211,9 @@ Provision it:
 The MCP server talks to the table directly and verifies the admin token against the service's own JWKS.
 Over **stdio** (`npm run mcp` in `service/`) it needs the service's own environment — the table,
 `OAUTH_KEY_PASSPHRASE`, the issuer — and a freshly minted admin token in `IDENTITY_SERVICE_ADMIN_TOKEN`;
-nothing long-lived is stored. A Lambda deployment has no container to exec into, so for a deployed realm
+nothing long-lived is stored. It reads `ADMIN_OPERATOR_CLIENTS` from **its own** environment too: give it the
+service's value, since started without it, it honours an operator's token from any client and does not warn
+([deployment configuration](./tenant-config.md#naming-the-clients-an-operator-signs-in-with)). A Lambda deployment has no container to exec into, so for a deployed realm
 the **remote transport** below is the way in, and stdio is for the compose stack or break-glass from a
 shell that holds the deployment's credentials. (The ds1 launcher, `docker/mcp-admin.sh`, which ran the
 stdio server inside the ds1 container over SSH, went with the ds1 realm.)
@@ -268,6 +270,12 @@ the token-issuing one) — verified through the same admin-auth + audit path.
    superscope, and it, not the credential, is where the authority comes from. The realm's seed grants it
    to its bootstrap operator (an `identity-console` / `platform_admin` assignment). Without it the login succeeds and the MCP call
    is still refused, by design.
+
+   Where `ADMIN_OPERATOR_CLIENTS` is set (it should be —
+   [deployment configuration](./tenant-config.md#naming-the-clients-an-operator-signs-in-with)), this browser
+   sign-in is refused unless `identity-admin-mcp-operator` is in the list. Listing it lets whatever MCP client
+   holds that token, an assistant included, act as the operator; left out, an agent uses the machine
+   credential of step 1.
 
 Authentication is any admin-plane principal (a machine token with an admin scope, or a `platform_admin`
 operator token — ADR-0010) whose `aud` includes the MCP resource; per-tool authorization is enforced
