@@ -79,8 +79,10 @@ of client ids, comma-separated, and a person's token is an operator's only when 
 issued to — is one of them.
 
 ```
-ADMIN_OPERATOR_CLIENTS=identity-console-web      # the client ids an operator signs in with
+ADMIN_OPERATOR_CLIENTS=identity-console          # the bundled admin console's client id, as shipped
 ```
+
+Every console an operator uses must be named: add each one's client id, comma-separated.
 
 **Set it.** Unset, operator tokens are accepted from any client, and the service says so in its log once at
 start.

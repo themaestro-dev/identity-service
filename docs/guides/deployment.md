@@ -211,7 +211,9 @@ Provision it:
 The MCP server talks to the table directly and verifies the admin token against the service's own JWKS.
 Over **stdio** (`npm run mcp` in `service/`) it needs the service's own environment — the table,
 `OAUTH_KEY_PASSPHRASE`, the issuer — and a freshly minted admin token in `IDENTITY_SERVICE_ADMIN_TOKEN`;
-nothing long-lived is stored. A Lambda deployment has no container to exec into, so for a deployed realm
+nothing long-lived is stored. It reads `ADMIN_OPERATOR_CLIENTS` from **its own** environment too: give it the
+service's value, since started without it, it honours an operator's token from any client and does not warn
+([deployment configuration](./tenant-config.md#naming-the-clients-an-operator-signs-in-with)). A Lambda deployment has no container to exec into, so for a deployed realm
 the **remote transport** below is the way in, and stdio is for the compose stack or break-glass from a
 shell that holds the deployment's credentials. (The ds1 launcher, `docker/mcp-admin.sh`, which ran the
 stdio server inside the ds1 container over SSH, went with the ds1 realm.)
