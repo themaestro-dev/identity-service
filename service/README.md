@@ -40,6 +40,7 @@ Optional:
 - `AUTH_REGISTRATION_MODE` – self-registration mode: `open` (default) \| `invite` \| `closed`.
 - `AUTH_LOCAL_IDP_ENABLED` – enable the local email/password IdP (default `true`).
 - `AUTH_ALLOWED_ROLES` – comma-separated role vocabulary validated at seed time (optional).
+- `ADMIN_OPERATOR_CLIENTS` – the client id(s), comma-separated, whose person's tokens carry operator authority on the management plane (the token's `azp`). Set it; unset, any client's operator token is accepted and the start-up log says so ([deployment configuration](../docs/guides/tenant-config.md#naming-the-clients-an-operator-signs-in-with)).
 - `LOG_LEVEL`, `LOG_PRETTY` – logging configuration.
 - `OAUTH_CLIENT_CREDENTIALS_SCOPE` – global scopes auto-assigned when none requested.
 

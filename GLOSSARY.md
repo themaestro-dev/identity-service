@@ -154,7 +154,8 @@ Terms where identity-service's business language and code diverge, or that a con
   holds an `identity-console` assignment granting that role (folding ADR-0010). The management plane still
   reads the token's `roles` claim and matches
   `ADMIN_OPERATOR_ROLES` (default `platform_admin`) — only the *source* of that claim moved from
-  `user.roles` to the identity-console assignment. The bootstrap operator
+  `user.roles` to the identity-console assignment. Where `ADMIN_OPERATOR_CLIENTS` is set, the role counts only
+  in a token issued (`azp`) to one of those clients (maestro ADR-0088 §2). The bootstrap operator
   (`admin@identity-service.fps4.nl`) is always seeded with that assignment so the console is never lockable.
 
 - **Approval request** — an `apr-…` item (`approvals`, maestro ADR-0063): a machine credential (an agent's or a workload's) asks a

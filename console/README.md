@@ -32,7 +32,9 @@ role is **app-scoped**: `platform_admin` lives in the **`identity-console`** app
 and the operator holds an `identity-console` **assignment** granting it. Grant it through the controlled
 provisioning paths (the seed's per-user `assignments:` / `POST /admin/v1/assignments`), never
 self-registration. The bootstrap operator (`admin@identity-service.fps4.nl`) is always seeded with this
-assignment so the console is never lockable.
+assignment so the console is never lockable. Where the service sets `ADMIN_OPERATOR_CLIENTS` (it should), this
+console's client id (`NEXT_PUBLIC_IDENTITY_SERVICE_CLIENT_ID`) must be in the list, or its operators are
+refused `403`.
 
 **Break-glass:** if no operator is signed in, `lib/api.ts` falls back to a static `ADMIN_API_TOKEN`
 (client-credentials, **not** per-actor) for bootstrap / non-interactive use. Leave it blank to require

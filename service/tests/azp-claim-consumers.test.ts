@@ -62,6 +62,8 @@ describe('a token carrying azp is accepted wherever this service verifies one', 
     await db.drop();
   });
 
+  const door = { method: 'GET', path: '/admin/v1/stats' };
+
   it('the shared verifier returns the claims, azp among them', async () => {
     const claims = await verifyOwnToken(await sign({ sub: 'user-local', azp: 'some-client' }));
     expect(claims.azp).toBe('some-client');
@@ -69,9 +71,9 @@ describe('a token carrying azp is accepted wherever this service verifies one', 
   });
 
   it('the admin plane still reads an operator from a user token that carries azp, and a machine token that carries it too', async () => {
-    const operator = await verifyAdminToken(await sign({ sub: 'user-local', azp: 'some-client', roles: [...CONFIG.admin.operatorRoles] }));
+    const operator = await verifyAdminToken(await sign({ sub: 'user-local', azp: 'some-client', roles: [...CONFIG.admin.operatorRoles] }), door);
     expect(operator.kind).toBe('operator');
-    const machine = await verifyAdminToken(await sign({ cid: 'ci-1', sub: 'ci-1', scope: CONFIG.admin.requiredScope, azp: 'some-client' }));
+    const machine = await verifyAdminToken(await sign({ cid: 'ci-1', sub: 'ci-1', scope: CONFIG.admin.requiredScope, azp: 'some-client' }), door);
     expect(machine.kind).toBe('machine');
   });
 

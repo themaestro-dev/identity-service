@@ -51,6 +51,7 @@ What used to live on a per-tenant `oauth` block is now deployment configuration.
 | `oauth.limits.refreshTokens` | `OAUTH_MAX_REFRESH_TOKENS` | Deployment-wide refresh-token budget (default 10000). |
 | `oauth.limits.clientCap` | `OAUTH_MAX_CLIENTS` | Deployment-wide cap on registered clients (default 50). |
 | — (new) | `ADMIN_API_REQUESTS_PER_MINUTE` / `ADMIN_API_REQUESTS_GLOBAL_PER_MINUTE` | Abuse guard on the **management plane** (`/admin/v1` and the MCP HTTP endpoint): per client IP (default 300) and deployment-wide (default 3000). Over budget returns `429 slow_down` with `Retry-After`. It runs **before** the admin-token check, so it bounds the RS256 verification an unauthenticated flood would otherwise buy for free; it is a spend guard, not an authorization control. |
+| — (new) | `ADMIN_OPERATOR_CLIENTS` | The clients whose person's tokens carry **operator** authority on the management plane. **Set it**: see [Naming the clients an operator signs in with](#naming-the-clients-an-operator-signs-in-with). |
 | — (new) | `PRINCIPAL_EMAIL_REQUESTS_PER_IP_PER_MINUTE` / `…_GLOBAL_PER_MINUTE` / `…_PER_CLIENT_PER_MINUTE` | Abuse guard on [`GET /principals/{prn}/email`](../reference/api.md#get-principalsprnemail--a-persons-email-for-a-service-granted-it): per client IP (default 60) and deployment-wide (default 600) before the token check, and per client (default 30) after it. |
 | — (new) | `PRINCIPAL_EMAIL_AUDIENCE` | The audience a token must carry to read `GET /principals/{prn}/email`; default `<AUTH_JWT_ISSUER>/principals`. A token of any other audience is refused `403`. |
 
@@ -66,6 +67,35 @@ AUTH_REGISTRATION_MODE=open                                         # open | inv
 AUTH_LOCAL_IDP_ENABLED=true
 AUTH_ALLOWED_ROLES=platform_admin,member                           # optional vocabulary
 ```
+
+### Naming the clients an operator signs in with
+
+A person is an **operator** of the realm when their token's `roles` holds an operator role
+(`ADMIN_OPERATOR_ROLES`, default `platform_admin`). Roles come from each application's **own** catalogue, so
+the role alone is only as safe as every product's catalogue: a product that names a role of its own
+`platform_admin` would make its people the realm's operators, and a person's assistant holding their token
+through a connector could act as one. **`ADMIN_OPERATOR_CLIENTS`** closes that (maestro ADR-0088 §2): a list
+of client ids, comma-separated, and a person's token is an operator's only when its `azp` — the client it was
+issued to — is one of them.
+
+```
+ADMIN_OPERATOR_CLIENTS=identity-console-web      # the client ids an operator signs in with
+```
+
+**Set it.** Unset, operator tokens are accepted from any client, and the service says so in its log once at
+start.
+
+- **List every client an operator really uses**, the admin console's among them (its
+  `NEXT_PUBLIC_IDENTITY_SERVICE_CLIENT_ID`), and any other console that calls `/admin/v1` with the
+  operator's own token. A client left out is refused `403`, and the refusal is in the audit log
+  (`operator.refused`, with the client).
+- **Do not list a client an agent holds tokens of** (a CLI's, an MCP client's, a connector's): that hands the
+  operator's authority to the agent. An agent acts with a machine credential of its own that holds an admin scope.
+- **`azp` says which client the token was issued to, not who holds it.** A public client is not
+  authenticated, so on the `password` grant anyone with an operator's password can name a listed client. A
+  client with the `authorization_code` grant only, its redirect URIs on the console's origin, is the strong
+  form.
+- **Machine tokens** (`client_credentials` with an admin scope) do not read the setting.
 
 ## Registering applications & credentials (ADR-0020)
 

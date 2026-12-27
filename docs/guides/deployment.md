@@ -269,6 +269,12 @@ the token-issuing one) — verified through the same admin-auth + audit path.
    to its bootstrap operator (an `identity-console` / `platform_admin` assignment). Without it the login succeeds and the MCP call
    is still refused, by design.
 
+   Where `ADMIN_OPERATOR_CLIENTS` is set (it should be —
+   [deployment configuration](./tenant-config.md#naming-the-clients-an-operator-signs-in-with)), this browser
+   sign-in is refused unless `identity-admin-mcp-operator` is in the list. Listing it lets whatever MCP client
+   holds that token, an assistant included, act as the operator; left out, an agent uses the machine
+   credential of step 1.
+
 Authentication is any admin-plane principal (a machine token with an admin scope, or a `platform_admin`
 operator token — ADR-0010) whose `aud` includes the MCP resource; per-tool authorization is enforced
 identically to the stdio + HTTP paths. Toggles: `MCP_HTTP_ENABLED` (default on), `MCP_RESOURCE_URL` (the

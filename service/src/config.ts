@@ -95,6 +95,14 @@ export const CONFIG = {
     // instead of one shared machine client. Empty list → no operator-by-role path (machine tokens only).
     operatorRoles: (process.env.ADMIN_OPERATOR_ROLES ?? 'platform_admin')
       .split(',').map((r) => r.trim()).filter(Boolean),
+    /**
+     * The clients whose tokens carry an operator's authority (`ADMIN_OPERATOR_CLIENTS`, client ids,
+     * comma-separated; maestro ADR-0088 §2). A role comes from each application's own catalogue, so the role
+     * alone would let any product that names one `platform_admin`, or a person's assistant through a client of
+     * theirs, act as the realm's operator. Set, a person's token is an operator's only when its `azp` is one of
+     * these. Unset, any client's is, as before, and the start-up log says so. Machine tokens do not read it.
+     */
+    operatorClients: parseList(process.env.ADMIN_OPERATOR_CLIENTS),
     // Abuse guard in front of the whole management plane. Authenticated is not the same as bounded: the
     // admin token is verified with an RS256 signature check on every request, BEFORE the principal is
     // known, so an unauthenticated flood buys unbounded asymmetric crypto on the event loop for the price

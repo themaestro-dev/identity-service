@@ -1,6 +1,7 @@
 import type { Request, Response, NextFunction } from 'express';
 import { CONFIG } from '../config.js';
 import { bearerToken as ownBearer, verifyOwnToken } from './own-token.js';
+import { getStore } from '../db/index.js';
 import logger from '../utils/logger.js';
 
 /**
@@ -11,7 +12,9 @@ import logger from '../utils/logger.js';
  *    superscope or a granular `admin:<area>` scope (agents/MCP + break-glass console token); or
  *  - an OPERATOR principal — a USER identity token (`sub` present, no `cid`) whose `roles` claim (RQ-0005)
  *    contains a configured operator role (`CONFIG.admin.operatorRoles`). The role is mapped to the `admin`
- *    superscope so a human operator (via the admin console — ADR-0010) is attributable per-actor.
+ *    superscope so a human operator (via the admin console — ADR-0010) is attributable per-actor. Where
+ *    `CONFIG.admin.operatorClients` names clients, the token must also have been issued to one of them
+ *    (`azp`, maestro ADR-0088 §2): otherwise it is refused, and the refusal is audited.
  *
  * The verified principal is attached to the request for the route + audit layers; for an operator the
  * audit's `principalSubject` is the human's stable `sub`.
@@ -63,12 +66,55 @@ export class AdminTokenError extends Error {
   }
 }
 
+/** The door a token was presented at, as the audit entry of a refusal names it. */
+export interface AdminDoor {
+  method: string;
+  path: string;
+}
+
+/**
+ * Said once at start when no client is named: an operator's token is then accepted from any client, which a
+ * deployment should know. Returns whether it said so. With no operator role there is no operator to accept.
+ */
+export function warnIfAnyClientMayOperate(
+  log: { warn(message: string): void },
+  operatorClients: readonly string[] = CONFIG.admin.operatorClients,
+  operatorRoles: readonly string[] = CONFIG.admin.operatorRoles
+): boolean {
+  if (operatorClients.length > 0 || operatorRoles.length === 0) return false;
+  log.warn('admin: ADMIN_OPERATOR_CLIENTS is not set; operator tokens are accepted from any client. Set it to the client ids an operator signs in with, the admin console\'s among them');
+  return true;
+}
+
+// Sent in the MCP transport's `WWW-Authenticate` header too: plain ASCII, no double quote.
+const CLIENT_NOT_NAMED =
+  'An operator\'s authority is honoured only from a token issued to a client named in ADMIN_OPERATOR_CLIENTS; the client this token was issued to (azp) is not one of them';
+
+/** A failed write is logged and changes nothing: the token stays refused. */
+async function auditRefusedClient(door: AdminDoor, who: { subject: string; prn?: string; client?: string }): Promise<void> {
+  logger.warn({ principal: who.prn, client: who.client, path: door.path }, 'admin: refused an operator token of a client not named in ADMIN_OPERATOR_CLIENTS');
+  try {
+    await getStore().audit.create({
+      at: new Date(),
+      principalSubject: who.subject,
+      action: 'operator.refused',
+      method: door.method,
+      path: door.path,
+      status: 403,
+      meta: { reason: 'client_not_named', client: who.client ?? null, ...(who.prn ? { principal: who.prn } : {}) }
+    });
+  } catch (err) {
+    logger.error({ err, action: 'operator.refused' }, 'failed to write audit log');
+  }
+}
+
 /**
  * Verify a bearer admin token against this service's JWKS and return the principal. Shared by both
  * management transports — the Express middleware (HTTP API) and the MCP server — so they enforce one
- * authorization model. Throws {@link AdminTokenError} for an invalid token or a non-machine token.
+ * authorization model. Throws {@link AdminTokenError} for an invalid token, for one that carries neither
+ * authority, and for an operator's from a client that is not named, which it audits first against `door`.
  */
-export async function verifyAdminToken(token: string): Promise<AdminPrincipal> {
+export async function verifyAdminToken(token: string, door: AdminDoor): Promise<AdminPrincipal> {
   let payload;
   try {
     payload = await verifyOwnToken(token);
@@ -97,6 +143,12 @@ export async function verifyAdminToken(token: string): Promise<AdminPrincipal> {
   const operatorRoles = CONFIG.admin.operatorRoles;
   const isOperator = operatorRoles.length > 0 && roles.some((r) => operatorRoles.includes(r));
   if (subject && isOperator) {
+    const operatorClients = CONFIG.admin.operatorClients;
+    const client = typeof payload.azp === 'string' ? payload.azp : undefined;
+    if (operatorClients.length > 0 && !(client && operatorClients.includes(client))) {
+      await auditRefusedClient(door, { subject, prn, client });
+      throw new AdminTokenError(CLIENT_NOT_NAMED, 'forbidden');
+    }
     return {
       kind: 'operator',
       subject,
@@ -124,7 +176,7 @@ export function requireAdmin(areaScope: string) {
       return;
     }
     try {
-      const principal = await verifyAdminToken(token);
+      const principal = await verifyAdminToken(token, { method: req.method, path: req.originalUrl });
       if (!principalHasScope(principal, areaScope)) {
         res.status(403).json({ error: 'forbidden', error_description: `Requires scope '${CONFIG.admin.requiredScope}' or '${areaScope}'` });
         return;
