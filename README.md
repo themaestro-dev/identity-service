@@ -67,7 +67,7 @@ The service listens on `PORT` (default `7305`). Health check at `GET /health`.
 
 - `POST /oauth2/token` – client credentials grant issuing RS256 access tokens.
 - `GET /.well-known/jwks.json` – JWKS for verifying issued tokens.
-- `GET /.well-known/openid-configuration` – OIDC discovery: the issuer, endpoints and JWKS URI, for verifiers that find keys through discovery (AWS API Gateway's JWT authorizer).
+- `GET /.well-known/openid-configuration` – OIDC discovery: the issuer, endpoints and JWKS URI, for verifiers that find keys through discovery (AWS API Gateway's JWT authorizer). Where `PUBLIC_PAGES_BASE_URL` is set, the authorize endpoint is on it and nothing else is.
 - `POST /v1/sessions` – persist session, issue legacy session JWT (in migration).
 - `PATCH /v1/sessions/:sessionId` – attach contact identifiers or cookie context.
 - `/v1/approvals` – **approval requests** (maestro ADR-0063): a machine credential asks a named person to authorise acts; the person approves or refuses with their own token. See [Approval requests](#approval-requests).
@@ -294,7 +294,7 @@ pipeline builds it at the tag it deploys.
 | `table_name` | `null` | the DynamoDB table's name, where a tenant names tables by its own rule |
 | `service_package`, `backup_package`, `relay_package` | required | the zips from `npm run bundle` |
 | `web_adapter_layer_arn` | required | the arm64 Web Adapter layer in the deployment's region: `arn:aws:lambda:<region>:<aws-account>:layer:LambdaAdapterLayerArm64:<version>`, from [the adapter's README](https://github.com/awslabs/aws-lambda-web-adapter#lambda-functions-packaged-as-zip-package-for-aws-managed-runtimes). It carries AWS's account id, which a public repository may not hold — so an input, in the tenant's tfvars |
-| `environment` | `{}` | every non-secret variable the service reads ([`service/.env.example`](service/.env.example)): `AUTH_JWT_AUDIENCE`, `CORS_ORIGINS`, `AUTH_REGISTRATION_MODE`, `AUTH_LOCAL_IDP_ENABLED`, `ADMIN_OPERATOR_ROLES`, `ADMIN_OPERATOR_CLIENTS` (the client id(s) an operator signs in with; set it — without it any client's operator token is accepted), `GOOGLE_CLIENT_ID`, `LOG_LEVEL`, the `OAUTH_*` limits — and the record's: `MAESTRO_WORKSPACE_ID` (this realm's workspace on maestro's record, `ws-<realm slug>`; the service's default `ws-identity-dev` is a laptop's), `MAESTRO_ACCOUNTABLE` (the `prn-h-…` of the human answerable for machine actors' acts; without it an agent or a pipeline acting through the management plane is refused — ADR-0022 §4), `MAESTRO_CONSEQUENCE_CLASS` (`c1` by default) and `APPROVAL_ANSWER_CLIENTS` (the client id(s), comma-separated, whose person's tokens approve or refuse an approval request; without it none can be answered). The relay gets the same map. The module sets `NODE_ENV` and `LOG_PRETTY` (a key here overrides them) and `TABLE_NAME`, `AUTH_JWT_ISSUER`, `GOOGLE_REDIRECT_URI`, `RECORD_SINK=off` and the adapter's variables (nothing overrides those) |
+| `environment` | `{}` | every non-secret variable the service reads ([`service/.env.example`](service/.env.example)): `AUTH_JWT_AUDIENCE`, `CORS_ORIGINS`, `AUTH_REGISTRATION_MODE`, `AUTH_LOCAL_IDP_ENABLED`, `ADMIN_OPERATOR_ROLES`, `ADMIN_OPERATOR_CLIENTS` (the client id(s) an operator signs in with; set it — without it any client's operator token is accepted), `GOOGLE_CLIENT_ID`, `LOG_LEVEL`, the `OAUTH_*` limits, `PUBLIC_PAGES_BASE_URL` (below) — and the record's: `MAESTRO_WORKSPACE_ID` (this realm's workspace on maestro's record, `ws-<realm slug>`; the service's default `ws-identity-dev` is a laptop's), `MAESTRO_ACCOUNTABLE` (the `prn-h-…` of the human answerable for machine actors' acts; without it an agent or a pipeline acting through the management plane is refused — ADR-0022 §4), `MAESTRO_CONSEQUENCE_CLASS` (`c1` by default) and `APPROVAL_ANSWER_CLIENTS` (the client id(s), comma-separated, whose person's tokens approve or refuse an approval request; without it none can be answered). The relay gets the same map. The module sets `NODE_ENV` and `LOG_PRETTY` (a key here overrides them) and `TABLE_NAME`, `AUTH_JWT_ISSUER`, `GOOGLE_REDIRECT_URI`, `RECORD_SINK=off` and the adapter's variables (nothing overrides those) |
 | `secrets` | required | variable → Secrets Manager ARN: `OAUTH_KEY_PASSPHRASE` (required), `AUTH_JWT_SECRET`, `IDENTITY_ADMIN_CLIENT_SECRET`, `GOOGLE_CLIENT_SECRET` when Google federates. All reach the service; the relay and the backup get none — the table is a grant, not a credential |
 | `domain`, `certificate_arn` | `null` | the realm's hostname and its ACM certificate (same region); the root aliases DNS to the `domain_target` output |
 | `archive` | required | `{ relay_environment = module.spine.relay_environment, relay_policy_json = module.spine.relay_policy_json }` — the spine module's outputs, passed through: the three names the relay reads (`ARCHIVE_BUCKET`, `ARCHIVE_PREFIX`, `EVENTS_TOPIC_ARN`) and what its role may do. Required because the record is not optional: without an archive the outbox is never drained |
@@ -388,6 +388,14 @@ cycle, and a root need not feed it back. But that endpoint is an id AWS assigns:
 it, `iss`, and every verifier change with it. Use a domain for anything past a trial. `MCP_RESOURCE_URL`
 defaults to `<issuer>/mcp` in the service and `GOOGLE_REDIRECT_URI` to `<issuer>/oauth2/callback` in
 the module.
+
+**The sign-in page's domain.** A person sees one address of this service: the sign-in page their browser is
+sent to. `PUBLIC_PAGES_BASE_URL` (in `environment`; unset by default) puts it on a domain of the tenant's,
+without moving the issuer: both metadata documents then advertise `authorization_endpoint` as
+`<base>/oauth2/authorize`, while `issuer`, the token, revocation and JWKS endpoints stay where they are. The
+module routes nothing on that domain: the root sends `GET /oauth2/authorize` and `POST
+/oauth2/authorize/login` there to the service function ([deployment
+configuration](docs/guides/tenant-config.md#the-sign-in-page-on-a-domain-of-its-own)).
 
 **Secrets.** The module reads each secret at plan time (`data.aws_secretsmanager_secret_version`) and
 sets it on the function, which is what any secret in a Lambda environment is: readable by whoever can

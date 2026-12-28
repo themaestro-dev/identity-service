@@ -266,12 +266,98 @@ describe('AC-2 · the token carries the resource alone as aud, and the client as
     expect(right.status).toBe(200);
   });
 
-  it('ends the chain when the credential no longer names the resource, without spending the token', async () => {
-    const first = await (await signIn()).json();
-    await db.store.clients.update('connector-a', { resources: [WORKSPACE_B] });
-    const res = await refresh(first.refresh_token);
+});
+
+// --- US-0387 AC-6: a chain ends when its client no longer names its resource (ADR-0086 §5.2) ----------
+
+describe('US-0387 AC-6 · a refresh ends when the client no longer names the chain\'s resource', () => {
+  beforeEach(() => seed());
+
+  /** `invalid_grant`, and nothing that looks like a token. */
+  const expectEnded = async (res: Response) => {
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe('invalid_target');
+    const body = await res.json();
+    expect(body.error).toBe('invalid_grant');
+    expect(body).not.toHaveProperty('access_token');
+    expect(body).not.toHaveProperty('refresh_token');
+  };
+
+  /** A client of the same application that names no resources: a browser app, or a bridge. */
+  const unbound = () => fixtures.client(db.store, {
+    _id: 'plain', name: 'Plain', applicationId: 'app-ops', grantTypes: ['authorization_code'], redirectUris: [REDIRECT], isConfidential: false
+  });
+  const plainSignIn = async (resource: string | undefined) =>
+    (await signIn({ authorize: { client_id: 'plain', resource }, exchange: { client_id: 'plain' } })).json();
+
+  it('refuses the refresh when the seed moved the address, issues nothing and does not spend the token', async () => {
+    const first = await (await signIn()).json();
+    const accessBefore = await db.store.tokens.countIssuedSince('access', new Date(0));
+    await db.store.clients.update('connector-a', { resources: [WORKSPACE_B] });
+
+    await expectEnded(await refresh(first.refresh_token));
+    // Whatever the refresh names: the old address, the new one, or nothing (above).
+    await expectEnded(await refresh(first.refresh_token, { resource: WORKSPACE_A }));
+    await expectEnded(await refresh(first.refresh_token, { resource: WORKSPACE_B }));
+    expect(await db.store.tokens.countIssuedSince('access', new Date(0))).toBe(accessBefore);
+
+    // The token was refused, not consumed.
+    await db.store.clients.update('connector-a', { resources: [WORKSPACE_A] });
+    expect((await refresh(first.refresh_token)).status).toBe(200);
+  });
+
+  it('refuses it when the seed took every resource off the client, though the application still owns it', async () => {
+    const first = await (await signIn()).json();
+    await db.store.clients.update('connector-a', { resources: [] });
+    await expectEnded(await refresh(first.refresh_token));
+  });
+
+  it('refuses it on a later link of the chain too', async () => {
+    const first = await (await signIn()).json();
+    const second = await (await refresh(first.refresh_token)).json();
+    await db.store.clients.update('connector-a', { resources: [] });
+    await expectEnded(await refresh(second.refresh_token));
+  });
+
+  it('refuses a chain issued before the binding was kept with the token, whose client names another address', async () => {
+    const first = await (await signIn()).json();
+    const stored = await db.store.tokens.getRefreshByHash(createHash('sha256').update(first.refresh_token).digest('hex'));
+    const { resourceBound, ...older } = stored!;
+    expect(resourceBound).toBe(true);
+    await db.store.tokens.create({ ...older, _id: 'older-chain', hashedToken: createHash('sha256').update('older-refresh-token').digest('hex') });
+
+    await db.store.clients.update('connector-a', { resources: [WORKSPACE_B] });
+    await expectEnded(await refresh('older-refresh-token'));
+  });
+
+  it('refreshes as before while the client still names the resource, among others', async () => {
+    const first = await (await signIn()).json();
+    await db.store.clients.update('connector-a', { resources: [WORKSPACE_B, WORKSPACE_A] });
+    const res = await refresh(first.refresh_token);
+    expect(res.status).toBe(200);
+    expect(decodeJwt((await res.json()).access_token).aud).toBe(WORKSPACE_A);
+  });
+
+  // The case every browser app is in: a public client with PKCE that never names a resource.
+  it('refreshes a chain issued with no resource as before, link after link', async () => {
+    await unbound();
+    let token = await plainSignIn(undefined);
+    for (let i = 0; i < 3; i++) {
+      const res = await refresh(token.refresh_token, { client_id: 'plain' });
+      expect(res.status).toBe(200);
+      token = await res.json();
+      expect(decodeJwt(token.access_token).aud).toBe('ops-default');
+      expect(decodeJwt(token.access_token).resource_bound).toBeUndefined();
+    }
+  });
+
+  it('refreshes an unbound client\'s chain for a resource of its application, which the client never named', async () => {
+    await unbound();
+    for (const resource of [WORKSPACE_B, CONFIG.mcp.resourceUrl]) {
+      const first = await plainSignIn(resource);
+      const res = await refresh(first.refresh_token, { client_id: 'plain' });
+      expect(res.status).toBe(200);
+      expect(decodeJwt((await res.json()).access_token).aud).toBe(resource);
+    }
   });
 });
 
