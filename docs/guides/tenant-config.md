@@ -68,6 +68,31 @@ AUTH_LOCAL_IDP_ENABLED=true
 AUTH_ALLOWED_ROLES=platform_admin,member                           # optional vocabulary
 ```
 
+### The sign-in page on a domain of its own
+
+The one address of this service a person sees is the sign-in page their browser is sent to. By default it is
+on the issuer's host. `PUBLIC_PAGES_BASE_URL` names another origin for it
+([maestro ADR-0086](https://github.com/themaestro-dev/maestro) §7.3):
+
+```
+AUTH_JWT_ISSUER=https://id.example.com             # unchanged: every token's `iss`
+PUBLIC_PAGES_BASE_URL=https://console.example.com  # where a person's browser signs in
+```
+
+- Both metadata documents advertise `authorization_endpoint` as
+  `https://console.example.com/oauth2/authorize`. `issuer`, `token_endpoint`, `revocation_endpoint`,
+  `jwks_uri` and the documents themselves stay at the issuer. Unset (or empty), both are as they were.
+- **The deployment routes it:** `GET /oauth2/authorize` and `POST /oauth2/authorize/login` on that host must
+  reach this service. The service does not check which host a request arrived on, so the issuer's host goes
+  on serving the page to a client that builds its authorize address from the issuer.
+- The form posts to a relative address and sets no cookie, and the base is one of the service's own origins
+  for CORS, so `CORS_ORIGINS` need not name it for the form to work.
+- Federated sign-in is unchanged: a Google client's request on either host is redirected to Google, and
+  Google returns to `GOOGLE_REDIRECT_URI`.
+- The value is an origin as a browser writes it: `https` (`http` for `localhost` only), lower-case scheme and
+  host, no default port, no path, query, fragment, credentials or trailing slash. Anything else stops the
+  service at start, and the error names the setting.
+
 ### Naming the clients an operator signs in with
 
 A person is an **operator** of the realm when their token's `roles` holds an operator role
@@ -146,7 +171,9 @@ db.oauth_clients.insertOne({
   `resource`, or with one it does not name (`invalid_target`, no sign-in page, no code); its tokens carry that
   resource alone as `aud` — never the application's audience — and `azp` is its client id, at the code exchange
   and at every refresh; an exchange or a refresh that names another resource is refused. The credential's list is
-  its whole authority: the application's registry and this service's own MCP resource do not apply to it. This is
+  its whole authority: the application's registry and this service's own MCP resource do not apply to it.
+  **A sign-in lasts only while the client names its resource:** once the seed moves or drops it, the next
+  refresh of a chain issued for it is refused `invalid_grant`, and the person signs in again. This is
   how a client made for one resource server (one workspace's connector, say) can never hold a token good at
   another, although both are in one application.
 
@@ -156,7 +183,9 @@ db.oauth_clients.insertOne({
   that is how a connector client sends a `resource`, and the match is exact. A bound credential holds only the
   `authorization_code` (and `refresh_token`) grants; the seed refuses `client_credentials` and `password` on it, and the token endpoint refuses both to a bound credential
   whatever the table holds (`unauthorized_client`).
-  Dropping `resources` from the seed unbinds the credential on the next run. Set through the seed only (the admin
+  Dropping `resources` from the seed unbinds the credential on the next run (a chain issued before the service
+  began keeping the binding with the refresh token, and left with no `resources` at all, is the one case that is
+  then judged by the application's registry instead). Set through the seed only (the admin
   API's `create_client` does not take `resources`).
 - A credential's `_id` (the `client_id`) auto-generates a UUID when omitted; it **requires** an
   `applicationId`. A **machine** (`client_credentials`) credential is confidential and carries a secret +

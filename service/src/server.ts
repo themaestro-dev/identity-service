@@ -45,7 +45,7 @@ async function bootstrap() {
   const allowedOrigins = new Set([
     ...staticOrigins,
     ...devOrigins,
-    ...selfOrigins([CONFIG.auth.jwtIssuer, CONFIG.mcp.resourceUrl])
+    ...selfOrigins([CONFIG.auth.jwtIssuer, CONFIG.mcp.resourceUrl, CONFIG.oauth.publicPagesBaseUrl])
   ]);
 
   // A request the browser itself marks same-origin skips the allow-list entirely: there is no CORS

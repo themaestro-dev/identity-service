@@ -23,4 +23,10 @@ export interface OAuthTokenDocument {
    * token expiry. Absent for tokens issued without a resource indicator.
    */
   resource?: string;
+  /**
+   * A refresh token only: its client named `resources` when it was issued, so `resource` was one of them
+   * and a refresh is refused once the client no longer names it (maestro ADR-0086 §5.2). Absent on a chain
+   * of an unbound client, and on every token issued before this was kept.
+   */
+  resourceBound?: boolean;
 }

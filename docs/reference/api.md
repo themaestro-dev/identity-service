@@ -163,8 +163,14 @@ Rotates a user token. The presented refresh token is single-use; a fresh access 
 returned. A refresh fails once its session is revoked or expired, or once the user's assignment for the
 credential's **application** is **revoked or suspended** (`access_denied` — ADR-0019).
 
+A chain issued for a `resource` keeps it: the new access token carries the same `aud`, and a refresh that names
+another is `invalid_target`. A chain issued to a **resource-bound** credential ends when the credential no
+longer names that resource (maestro ADR-0086 §5.2): the refresh is `invalid_grant`, whatever it names, no token
+is issued and the presented one is not spent. A chain issued with no resource, and a chain of a credential that
+names no `resources` (its resource is its application's), are not affected.
+
 - `Content-Type: application/x-www-form-urlencoded`
-- Body parameters: `grant_type=refresh_token`, `refresh_token`, `client_id`.
+- Body parameters: `grant_type=refresh_token`, `refresh_token`, `client_id`, and optionally `resource` (the chain's own).
 - Response: same shape as `authorization_code`.
 
 ### Errors
@@ -651,6 +657,10 @@ takes the refresh token and no client authentication), and `resource_indicators_
 `registration_endpoint`** (there is no dynamic client registration; a client is registered beforehand in the
 seed) and **no `client_id_metadata_document_supported`** (the service fetches no address it is handed).
 `scopes_supported` (the admin scopes) is listed only where the MCP transport is on.
+
+Every address in it is at the issuer, except that `authorization_endpoint` is on the public base of the
+interactive pages where one is set (`PUBLIC_PAGES_BASE_URL`, [deployment
+configuration](../guides/tenant-config.md#the-sign-in-page-on-a-domain-of-its-own)).
 
 `GET /.well-known/openid-configuration` carries the same endpoints and is likewise always served.
 

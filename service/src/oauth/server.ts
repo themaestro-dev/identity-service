@@ -641,6 +641,24 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
     if (tokenDoc.clientId !== input.clientId) {
       throw new InvalidGrantError('Refresh token was issued to a different client');
     }
+    // Refresh is grant-agnostic — the client was already vetted at the original login. Just confirm
+    // it still exists (audience needed to re-mint); don't require a specific login grant here.
+    const client = await store.clients.get(tokenDoc.clientId);
+    if (!client) {
+      throw new InvalidGrantError('Client no longer exists');
+    }
+    // A chain issued to a resource-bound client lasts only as long as the client names its resource
+    // (maestro ADR-0086 §5.2): moving a connector's address ends the old sign-ins. `invalid_grant`, which is
+    // what tells a client to sign the person in again. `tokenDoc.resourceBound` still tells so after the
+    // client names no resource at all. The token is not spent. A chain of an unbound client is not
+    // this rule's: its resource is one its application owns, never one the client named.
+    if (
+      tokenDoc.resource
+      && (tokenDoc.resourceBound || isResourceBound(client))
+      && !(client.resources ?? []).includes(tokenDoc.resource)
+    ) {
+      throw new InvalidGrantError('This client is no longer registered for the resource this refresh token was issued for');
+    }
     // RFC 8707: a chain stays bound to the resource it was issued for. Naming another at a refresh is
     // refused rather than quietly re-targeting the token.
     if (input.resource && input.resource !== (tokenDoc.resource ?? undefined)) {
@@ -655,12 +673,6 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
       throw new InvalidGrantError('Session is revoked or expired');
     }
 
-    // Refresh is grant-agnostic — the client was already vetted at the original login. Just confirm
-    // it still exists (audience needed to re-mint); don't require a specific login grant here.
-    const client = await store.clients.get(tokenDoc.clientId);
-    if (!client) {
-      throw new InvalidGrantError('Client no longer exists');
-    }
     const email = (session.context as { email?: string } | null)?.email ?? undefined;
     const sub = tokenDoc.subject;
     if (!sub) {
@@ -684,8 +696,7 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
     // Re-mint against the SAME resource the chain was bound to (ADR-0009 Phase 2). Dropping it here
     // would hand back a token audienced at the application instead, which the resource server must
     // reject — and because that only bites at the first refresh, the login itself looks perfectly fine.
-    // Resolved before the token is spent: a credential no longer bound to the chain's resource ends it
-    // with a refusal, not with a lost token.
+    // Resolved before the token is spent: a resource that cannot be granted is refused, not paid for.
     const audience = resolveUserAudience(client, application, tokenDoc.resource);
 
     // Rotate: the presented refresh token is single-use.
@@ -919,6 +930,8 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
       issuedAt,
       status: 'active',
       resource: args.resource,
+      // Kept with the chain, so a refresh knows its resource came from the client's own list.
+      resourceBound: isResourceBound(args.client) || undefined,
       hashedToken: sha256Hex(refreshTokenValue)
     });
 

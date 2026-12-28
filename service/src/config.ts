@@ -15,6 +15,27 @@ const parseList = (value: string | undefined): string[] =>
 
 const parseOrigins = parseList;
 
+/**
+ * The public base of the interactive pages (`PUBLIC_PAGES_BASE_URL`, maestro ADR-0086 §7.3): the origin a
+ * person's browser is sent to for the sign-in page, where a tenant serves it on a domain of its own. Unset
+ * (or empty), it is the issuer. It is put straight in front of `/oauth2/authorize` in both metadata
+ * documents, so it must be an origin exactly as a browser writes one: `https` (`http` for `localhost`
+ * only), lower-case scheme and host, and nothing after the host and port. Anything else stops the start.
+ * The value is not repeated in the error: an address carrying credentials would put them in the log.
+ */
+export function parsePublicPagesBase(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  const url = URL.canParse(value) ? new URL(value) : undefined;
+  const scheme = url?.protocol === 'https:' || (url?.protocol === 'http:' && url.hostname === 'localhost');
+  if (!url || !scheme || url.origin !== value) {
+    throw new Error(
+      'PUBLIC_PAGES_BASE_URL must be an origin in canonical form, such as https://console.example: ' +
+      'https (http for localhost only), a lower-case host, and no path, query, fragment, credentials or trailing slash'
+    );
+  }
+  return value;
+}
+
 export const CONFIG = {
   environment: process.env.NODE_ENV ?? 'development',
   port: Number(process.env.PORT ?? 7305),
@@ -66,6 +87,8 @@ export const CONFIG = {
     // The short-lived authorization record (state + PKCE challenge + nonce, then the minted code)
     // that ties the Google redirect leg to the consumer's token exchange. Kept small.
     authorizationTtlSec: toNumber(process.env.OAUTH_AUTHORIZATION_TTL_SEC, 10 * 60),
+    // Where the pages a person sees at sign-in are advertised, when that is not the issuer's host.
+    publicPagesBaseUrl: parsePublicPagesBase(process.env.PUBLIC_PAGES_BASE_URL),
     key: {
       encryptionPassphrase: process.env.OAUTH_KEY_PASSPHRASE ?? '',
       rotationIntervalHours: toNumber(process.env.OAUTH_KEY_ROTATION_HOURS, 24 * 30)

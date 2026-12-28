@@ -81,6 +81,9 @@ whoever holds a role that may write it (below).
 - `GOOGLE_FEDERATED_CLIENTS` — **optional**, comma-separated client ids whose browser login goes to Google;
   the others keep the local form ([ADR-0025](../design/decisions/0025-google-can-federate-one-client-at-a-time.md)).
   Empty means every client's, as before. The password grant is unaffected either way.
+- `PUBLIC_PAGES_BASE_URL` — **optional**, the origin the sign-in page is advertised on when that is not the
+  issuer's host. Route `GET /oauth2/authorize` and `POST /oauth2/authorize/login` on it to the service
+  ([deployment configuration](tenant-config.md#the-sign-in-page-on-a-domain-of-its-own)). Unset: the issuer.
 - `OAUTH_KEY_PASSPHRASE` — encrypts the signing keys at rest (AES-256-GCM). Required in a deployment.
 - `AUTH_JWT_SECRET`, `IDENTITY_ADMIN_CLIENT_SECRET` (below), and the rest of the knobs documented in
   `service/.env.example`.

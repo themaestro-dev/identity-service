@@ -82,6 +82,8 @@ services:
       # app treats an EMPTY list as permissive bootstrap, so failing to pass this does not tighten the
       # policy, it removes it — every origin gets reflected back, with credentials enabled.
       CORS_ORIGINS: ${CORS_ORIGINS:-}
+      # Where the sign-in page is advertised, when not on the issuer's host. Empty = the issuer.
+      PUBLIC_PAGES_BASE_URL: ${PUBLIC_PAGES_BASE_URL:-}
       # Deployment realm config (ADR-0018). Both have permissive code defaults (`open` / enabled), so an
       # unset value silently opts INTO self-registration rather than out of it.
       AUTH_REGISTRATION_MODE: ${AUTH_REGISTRATION_MODE:-open}
