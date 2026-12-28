@@ -48,7 +48,8 @@ variable "environment" {
     ADMIN_OPERATOR_ROLES, ADMIN_OPERATOR_CLIENTS (the client id(s) an operator signs in with; set it),
     GOOGLE_CLIENT_ID, GOOGLE_FEDERATED_CLIENTS, LOG_LEVEL, the OAUTH_* limits, PUBLIC_PAGES_BASE_URL
     (the origin the sign-in page is advertised on, when not the issuer's; the root routes the two
-    authorize routes there to this service) — and the record's
+    authorize routes there to this service), REALM_DISPLAY_NAME, REALM_ACCENT and REALM_LOGO_SVG (the
+    realm's look on the sign-in pages; all variables together are at most 4 KB) — and the record's
     (ADR-0022): MAESTRO_WORKSPACE_ID (this deployment's workspace on maestro's record, `ws-<realm
     slug>`; the service defaults to ws-identity-dev, which no tenant should keep), MAESTRO_ACCOUNTABLE
     (the `prn-h-…` of the human answerable for machine actors' acts; without it an agent or a pipeline

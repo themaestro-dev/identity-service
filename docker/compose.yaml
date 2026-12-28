@@ -84,6 +84,10 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS:-}
       # Where the sign-in page is advertised, when not on the issuer's host. Empty = the issuer.
       PUBLIC_PAGES_BASE_URL: ${PUBLIC_PAGES_BASE_URL:-}
+      # The realm's look on the sign-in and set-password pages; all optional.
+      REALM_DISPLAY_NAME: ${REALM_DISPLAY_NAME:-}
+      REALM_ACCENT: ${REALM_ACCENT:-}
+      REALM_LOGO_SVG: ${REALM_LOGO_SVG:-}
       # Deployment realm config (ADR-0018). Both have permissive code defaults (`open` / enabled), so an
       # unset value silently opts INTO self-registration rather than out of it.
       AUTH_REGISTRATION_MODE: ${AUTH_REGISTRATION_MODE:-open}

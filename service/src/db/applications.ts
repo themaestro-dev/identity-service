@@ -1,6 +1,7 @@
 /** Applications (ADR-0020): `realm#application` / `<id>`. Listed and counted by the partition. */
 import { randomUUID } from 'crypto';
 import type { ApplicationDocument } from '../models/index.js';
+import type { ApplicationLook } from '../look/rules.js';
 import { toAttributes } from './codec.js';
 import { realm, realmPartition, type Key } from './keys.js';
 import { batchGet, count, getItem, putItem, queryAll, updateItem, updateRawItem, type Db } from './ops.js';
@@ -36,6 +37,13 @@ export function applications(db: Db) {
       const set = toAttributes({ kind: KIND, _id: id, ...fields, updatedAt: now }) as Record<string, unknown>;
       const expr = upsertExpression({ ...set, audience: fields.audience }, { createdAt: now.toISOString() });
       return updateRawItem<ApplicationDocument>(db, applicationKey(id), expr.UpdateExpression, { names: expr.ExpressionAttributeNames, values: expr.ExpressionAttributeValues });
+    },
+
+    /** Set or remove (`undefined`) the look inside the act's transaction; the application must still exist. */
+    setLook(tx: Transaction, id: string, look: ApplicationLook | undefined, now = new Date()): void {
+      tx.update(applicationKey(id), { set: { look: look === undefined ? undefined : toAttributes(look), updatedAt: now } }, {
+        condition: 'attribute_exists(#pk)', names: { '#pk': 'pk' }, label: 'application'
+      });
     },
 
     /** Delete inside the act's transaction; the application must still exist. */

@@ -136,6 +136,41 @@ export interface EndConnectionResult {
   message: string;
 }
 
+/**
+ * How the sign-in and set-password pages look for one application's clients (maestro ADR-0088 §3,
+ * US-0415). Every field is optional. The service checks each write and each preview and refuses one that
+ * breaks a rule with `400 invalid_look` (`409 name_held` for the name), `error.details.field` naming the
+ * field (`heading`, `colors.dark.text`, `links[1].url`, or `look`):
+ *
+ * - texts are plain (no `<` or `>`, no control characters): `name` at most 60 characters, `heading` 80,
+ *   `line` 160, a link's `label` 40;
+ * - `logo` is one of `svg` (markup: drawing elements and attributes only — no script, style, class, link,
+ *   DOCTYPE or reference outside the file) or `png` (base64), at most 16 KB;
+ * - `colors`, if given, has both `light` and `dark`, each three hex colours; `text` on `background`, and
+ *   the button's text (the background or the text colour, whichever stands out more) on `accent`, at
+ *   least 4.5 to 1;
+ * - `font` is one of the fixed list;
+ * - at most two `links`, each `https` on a host one of the application's clients names as a redirect
+ *   address;
+ * - the `name` is not another application's; the whole look is at most 24 KB.
+ */
+export interface ApplicationLook {
+  /** Shown above the form; the application's own name if not set. */
+  name?: string;
+  logo?: { svg: string } | { png: string };
+  colors?: { light: LookColors; dark: LookColors };
+  font?: 'system' | 'sans' | 'humanist' | 'rounded' | 'serif' | 'mono';
+  heading?: string;
+  line?: string;
+  links?: Array<{ label: string; url: string }>;
+}
+
+export interface LookColors {
+  accent: string;
+  background: string;
+  text: string;
+}
+
 interface RequestOptions {
   method: string;
   headers?: Record<string, string>;
@@ -359,8 +394,50 @@ export class ComponentAuthClient {
     };
   }
 
+  /**
+   * One application's look, or `null` when it has none (`GET /admin/v1/applications/{id}/look`). `token` is
+   * an admin token that may read registrations.
+   */
+  async getApplicationLook(token: string, applicationId: string): Promise<ApplicationLook | null> {
+    const response = await this.request<{ look: ApplicationLook | null }>(
+      this.lookUrl(applicationId), { method: 'GET', headers: this.bearer(token), skipDefaultAuth: true }
+    );
+    return response.look;
+  }
+
+  /**
+   * Save an application's look, or remove it with `null` (`PUT /admin/v1/applications/{id}/look`). `token`
+   * is the operator's own access token: a client-credentials token is refused. Answers the look as kept.
+   */
+  async setApplicationLook(token: string, applicationId: string, look: ApplicationLook | null): Promise<ApplicationLook | null> {
+    const response = await this.request<{ look: ApplicationLook | null }>(
+      this.lookUrl(applicationId),
+      { method: 'PUT', headers: this.bearer(token), body: JSON.stringify({ look }), skipDefaultAuth: true }
+    );
+    return response.look;
+  }
+
+  /**
+   * The sign-in page as it would look with a look that is not saved, as HTML, marked as a preview and with
+   * a form that submits nowhere (`POST /admin/v1/applications/{id}/look/preview`). Show it in a sandboxed
+   * frame (`<iframe sandbox srcdoc>`); such a frame also inherits the embedding page's own
+   * Content-Security-Policy, which must allow its inline style and `data:` images. `token` is the
+   * operator's own access token.
+   */
+  async previewApplicationLook(token: string, applicationId: string, look: ApplicationLook): Promise<string> {
+    return this.request<string>(
+      `${this.lookUrl(applicationId)}/preview`,
+      { method: 'POST', headers: this.bearer(token), body: JSON.stringify({ look }), skipDefaultAuth: true, answer: 'text' }
+    );
+  }
+
+  private lookUrl(applicationId: string): string {
+    if (!applicationId) throw new Error('applicationId is required');
+    return `${this.baseUrl}/admin/v1/applications/${encodeURIComponent(applicationId)}/look`;
+  }
+
   private bearer(token: string): Record<string, string> {
-    if (!token) throw new Error("a person's access token is required");
+    if (!token) throw new Error("an access token is required");
     return { Authorization: `Bearer ${token}` };
   }
 
@@ -416,7 +493,7 @@ export class ComponentAuthClient {
     };
   }
 
-  private async request<T>(url: string, init: RequestOptions & { skipDefaultAuth?: boolean }): Promise<T> {
+  private async request<T>(url: string, init: RequestOptions & { skipDefaultAuth?: boolean; answer?: 'text' }): Promise<T> {
     const fetcher = await this.resolveFetch();
     const headers = this.buildHeaders(init.headers, init.skipDefaultAuth);
     const response = await fetcher(url, {
@@ -426,6 +503,8 @@ export class ComponentAuthClient {
     });
 
     const text = await response.text();
+    // A page is answered as it is; a refusal of one is still JSON.
+    if (response.ok && init.answer === 'text') return text as T;
     const data = text ? JSON.parse(text) : null;
     if (!response.ok) {
       const message = data?.message ?? response.statusText;

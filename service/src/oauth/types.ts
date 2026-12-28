@@ -2,6 +2,7 @@ import type { Logger } from '../utils/logger.js';
 import type { Store } from '../db/index.js';
 import type { GoogleIdp } from './google.js';
 import type { RecordConfig } from '../record/outbox.js';
+import type { ApplicationDocument } from '../models/application.js';
 
 export interface OAuthServerDependencies {
   /** The table (ADR-0023). Injectable so tests drive the server over a table of their own. */
@@ -71,6 +72,8 @@ export type StartAuthorizationResult =
     loginToken: string;
     /** The name of the client being signed in to, as the credential has it (the sign-in page shows it). */
     clientName: string;
+    /** The client's application, whose look the page takes and whose name its frame writes (US-0415). */
+    application?: ApplicationDocument;
     /** The consumer's pre-registered redirect target. The login page must name it in its CSP
      *  `form-action`, because a redirect that RESULTS from a form submission is checked against that
      *  directive — omit it and the browser silently refuses to deliver the OAuth callback. */

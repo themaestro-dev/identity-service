@@ -219,9 +219,83 @@ loopback rule, no second host — before anything else is shown; a request whose
 is `400 invalid_request`, with no page and no redirect.
 
 On success: `302` to Google, or the first-party sign-in page (`200`) where this service authenticates the person
-itself. The page shows the **name of the client** being signed in to — the credential's `name`, escaped — above
-the form, so a person does not type a password into a form that does not say where it leads. On a
-bad/unregistered request: a JSON OAuth error (no redirect, since an unvalidated `redirect_uri` is never trusted).
+itself. The page says what is being signed in to, so a person does not type a password into a form that does not
+say where it leads: with no look, the **name of the client** (the credential's `name`, escaped) above the form;
+with one, the **application's** registered name, in the issuer's frame ([an application's look](#an-applications-look)).
+On a bad/unregistered request: a JSON OAuth error (no redirect, since an unvalidated `redirect_uri` is never
+trusted) — except that an **unknown client** gets a page in the realm's look, with the same `401`, where the realm
+has one.
+
+---
+
+## An application's look
+
+The sign-in page and the set-password page (`/password?token=…`) stay this service's own, and take the look of
+the application a person is signing in to (maestro ADR-0088 §3, US-0415).
+
+**Whose look a page takes.** The sign-in page: that of the application whose client started the authorize
+request. The set-password page: that of the application the link was given for (`applicationId` on
+`POST /users/password-link`). Where the application has no look, a link names no application or is not valid, or
+the client is unknown: the **realm's look**, from the instance's configuration
+(`REALM_DISPLAY_NAME`, `REALM_ACCENT`, `REALM_LOGO_SVG`;
+[deployment configuration](../guides/tenant-config.md#the-realms-look)). With neither, the pages are as they are
+without looks: the system's colours, no frame.
+
+**The frame.** A page with a look also carries, painted in the system's own colours and type, which no field of
+a look reaches: the line *Signing in to …*, written from the application's registered name, and a footer naming
+the realm (`REALM_DISPLAY_NAME`) and the host the page is served on. The form, its fields, labels and action, and
+whether Google is offered, are never the look's.
+
+**The look.** Every field is optional; a field not listed here is refused.
+
+| Field | What it is | Refused when |
+|---|---|---|
+| `name` | Shown above the form; the application's own name if not set. | Over 60 characters, or another application's name (registered, or its look's), compared without case, spacing, width or invisible joiners: `409 name_held`. |
+| `logo` | `{ "svg": "<svg …>" }` or `{ "png": "<base64>" }`, kept on the record and inlined as a `data:` image. | Over 16 KB; a PNG that is not one; an SVG that is not sanitised (below). |
+| `colors` | `{ "light": { "accent", "background", "text" }, "dark": { … } }`, both schemes, all six. | Not `#rgb` or `#rrggbb`; `text` on `background`, or the button's text on `accent`, below 4.5 to 1. The button's text is the scheme's `background` or `text`, whichever stands out more on the accent. |
+| `font` | `system`, `sans`, `humanist`, `rounded`, `serif` or `mono`: a stack of fonts a browser already has. | Anything else. |
+| `heading` | The sign-in page's heading, instead of *Sign in*. | Over 80 characters. |
+| `line` | A line under it. | Over 160 characters. |
+| `links` | Up to two `{ "label", "url" }` under the form. | Label over 40 characters; not `https`, or with a user in it, or on a host (with port) that none of the application's clients names as a redirect address. |
+
+Every text is plain: trimmed, not empty, no `<` or `>`, no control characters or text-direction marks. The whole
+look, as kept, is at most 24 KB. The set-password page takes the name, logo, colours, font and links; its
+headings stay the issuer's, since `heading` and `line` are words about signing in.
+
+**A sanitised SVG** holds one `<svg>` element that declares `xmlns="http://www.w3.org/2000/svg"`; only drawing
+elements (`g`, `defs`, `title`, `desc`, `path`, `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`,
+`text`, `tspan`, `linearGradient`, `radialGradient`, `stop`, `clipPath`, `mask`) and their geometry and paint
+attributes; `url(#id)` references inside the file only. No script, event handler, `style`, `class`, link, image,
+`use`, animation, DOCTYPE, CDATA or processing instruction. It is kept as the service reads it: comments and the
+XML declaration are dropped. Export a logo as a *plain* SVG with presentation attributes.
+
+**A write is refused** `400 invalid_look` (`409 name_held`), naming the field, and nothing is saved:
+
+```json
+{ "error": "invalid_look", "error_description": "look.heading must be at most 80 characters", "field": "heading" }
+```
+
+**Who writes it.** Only an operator: a person's token with an operator role, issued to a client named in
+`ADMIN_OPERATOR_CLIENTS`. A client-credentials token — whatever its scopes, one bound to a single application
+included — gets `403 forbidden` on the write and on the preview. Reading takes `admin:clients`, as the other
+registration reads do. Each save and removal is one audit-log entry, written with it: `action`
+`application.setLook`, `principalSubject` the operator, `meta.fields` and `meta.digest`, or `meta.removed`.
+
+| Method & path | What |
+|---|---|
+| `GET /admin/v1/applications/{id}/look` | `{ "look": { … } }`, or `{ "look": null }`. The application's own reads (`GET /applications`, `/applications/{id}`) do not carry it. |
+| `PUT /admin/v1/applications/{id}/look` | Body `{ "look": { … } }` replaces it whole; `{ "look": null }` removes it. A body without `look` is refused. Answers the look as kept. |
+| `POST /admin/v1/applications/{id}/look/preview` | Body `{ "look": { … } }`, checked by the same rules. Answers `200 text/html`: the sign-in page with that look, marked as a preview, its form submitting nowhere. Nothing is saved. |
+
+Show a preview in a sandboxed frame from the answered text (`<iframe sandbox srcdoc>`). The page carries its own
+Content-Security-Policy in a `<meta>`; a `srcdoc` frame also inherits the embedding page's policy, which must
+allow inline style and `data:` images.
+
+**The pages' headers.** `Cache-Control: no-store`, `X-Frame-Options: DENY`, and
+`default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action …; frame-ancestors 'none'; base-uri 'none'`
+(`img-src` only on a page with a look): no script, no font, nothing fetched. `form-action` is `'self'` — the
+page's own origin, so it holds where `PUBLIC_PAGES_BASE_URL` serves the page — and, on the sign-in page, the
+client's registered redirect origin.
 
 ---
 
@@ -724,12 +798,16 @@ and the [admin console](../../console/README.md) all sit on the same service lay
 | `PUT /applications/{id}/resources` | `admin:clients` | Replace it (`{ resources: string[] }`). Each entry must be an absolute, fragment-free URI — a `resource` indicator is exact-string-matched, so anything else could never match what a client sends and is refused `400 invalid_input`. |
 | `GET /applications/{id}/members` | `admin:clients` | List the users assigned to this application and their app-scoped roles (ADR-0019). |
 | `GET /applications/{id}/credentials` | `admin:clients` | List the OAuth-client **credentials** under this application (ADR-0020). |
+| `GET /applications/{id}/look` | `admin:clients` | Read the application's look on the sign-in pages: [an application's look](#an-applications-look). |
+| `PUT /applications/{id}/look` | `admin:clients`, **operator only** | Save or remove it (`{ look }`). |
+| `POST /applications/{id}/look/preview` | `admin:clients`, **operator only** | The sign-in page with an unsaved look, as HTML. |
 | `GET /clients` | `admin:clients` | List OAuth-client **credentials**; filter with `?applicationId=` (ADR-0020). Clients no longer carry a role catalogue. |
 | `POST /clients` | `admin:clients` | Register a **credential** under an application (ADR-0020): body **requires `applicationId`**; `audience` is an optional **override** of the application's default; **no `roles`** (the catalogue lives on the application). **The client secret is returned once** — only its hash is persisted. |
 | `POST /clients/{id}/rotate-secret` | `admin:clients` | Rotate a credential's secret (returns the new secret once). |
 | `GET /users` | `admin:users` | List users (local + federated), including each user's linked `identities[]`; never returns `passwordHash`. Users no longer carry a `roles` field (ADR-0019). |
 | `POST /users` | `admin:users` | Create a local user — body `{ email, password }` (**no** `roles`; entitlement is granted separately via an assignment — ADR-0019). |
 | `POST /users/reset-password` | `admin:users` | Reset a local user's password (`{ email, password }`). |
+| `POST /users/password-link` | `admin:users` | A set-password link for an existing user: `{ email \| userId, hours?, applicationId? }`; the URL is returned once. With `applicationId`, the page takes that application's [look](#an-applications-look) (`404 application_not_found` if there is none). |
 | `POST /users/status` | `admin:users` | Set user status (`active` \| `disabled`) — enforced on **all** login paths, Google included (RQ-0011). Disabling oneself is `409 own_user`, the last operator `409 last_operator` ([what the plane refuses](#what-the-plane-refuses)). |
 | `POST /users/delete` | `admin:users` | Delete a user and their assignments (`{ email }`). Deleting oneself is `409 own_user`, the last operator `409 last_operator` ([what the plane refuses](#what-the-plane-refuses)). |
 | `POST /users/sessions/revoke` | `admin:users` | End a person's sign-ins: `{ email, clientId? }` — every session of the person on that client, or on all of theirs when `clientId` is omitted. The MCP tool `revoke_sessions` is the same act. See [Ending a person's sessions](#ending-a-persons-sessions). |

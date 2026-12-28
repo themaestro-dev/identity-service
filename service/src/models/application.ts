@@ -1,3 +1,5 @@
+import type { ApplicationLook } from '../look/rules.js';
+
 /**
  * A role that exists *within* an application (ADR-0019, now app-level per ADR-0020). `key` is the stable
  * value stamped into the token `roles` claim for a user assigned this role; `name`/`description` are
@@ -32,6 +34,12 @@ export interface ApplicationDocument {
    * resource it does not own.
    */
   resources: string[];
+  /**
+   * How the sign-in and set-password pages look for this application's clients (maestro ADR-0088 §3,
+   * US-0415). Written only by an operator, checked on every write (look/rules.ts); the seed leaves it be.
+   * Absent: the realm's look.
+   */
+  look?: ApplicationLook;
   createdAt?: Date;
   updatedAt?: Date;
 }

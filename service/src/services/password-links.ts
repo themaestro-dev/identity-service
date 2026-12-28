@@ -13,6 +13,7 @@
 import { randomBytes } from 'crypto';
 import { CONFIG } from '../config.js';
 import type { PasswordLinkDocument } from '../db/password-links.js';
+import type { ApplicationDocument } from '../models/index.js';
 import { Transaction, type Store } from '../db/index.js';
 import { hashSecret, sha256Hex } from '../utils/hash.js';
 import { assertPasswordPolicy, UserServiceError } from './users.js';
@@ -46,7 +47,7 @@ export function createPasswordLinkService(deps: PasswordLinkDeps) {
 
   return {
     /** Issue a link for an existing user, by email or id. Returned once; only the digest is stored. */
-    async issue(input: { email?: string; userId?: string; hours?: number; createdBy?: string }): Promise<IssuedPasswordLink> {
+    async issue(input: { email?: string; userId?: string; applicationId?: string; hours?: number; createdBy?: string }): Promise<IssuedPasswordLink> {
       const hours = input.hours ?? DEFAULT_LINK_HOURS;
       if (!Number.isFinite(hours) || hours <= 0 || hours > MAX_LINK_HOURS) {
         throw new UserServiceError(`A link lives between one hour and ${MAX_LINK_HOURS}`, 400, 'invalid_input');
@@ -58,6 +59,10 @@ export function createPasswordLinkService(deps: PasswordLinkDeps) {
           : null;
       if (!user) throw new UserServiceError('User not found', 404, 'user_not_found');
       if (user.status === 'disabled') throw new UserServiceError('The user is disabled', 409, 'user_disabled');
+      const applicationId = input.applicationId?.trim();
+      if (applicationId && !(await store.applications.get(applicationId))) {
+        throw new UserServiceError('Application not found', 404, 'application_not_found');
+      }
 
       const now = nowFn();
       const token = randomBytes(32).toString('base64url');
@@ -68,18 +73,25 @@ export function createPasswordLinkService(deps: PasswordLinkDeps) {
         userId: user._id,
         expiresAt,
         createdAt: now,
+        ...(applicationId ? { applicationId } : {}),
         ...(input.createdBy ? { createdBy: input.createdBy } : {})
       });
       await store.commit(tx);
       return { url: `${base()}${PASSWORD_PATH}?token=${token}`, token, email: user.email, expiresAt };
     },
 
-    /** What a page may show before the password is typed: whose link this is, or nothing. */
-    async peek(token: string): Promise<{ email: string } | null> {
+    /**
+     * What a page may show before the password is typed: whose link this is and the application it was
+     * given for, or nothing.
+     */
+    async peek(token: string): Promise<{ email: string; application?: ApplicationDocument } | null> {
       const link = await store.passwordLinks.get(passwordLinkDigest(token));
       if (!link || link.expiresAt.getTime() <= nowFn().getTime()) return null;
       const user = await store.users.get(link.userId);
-      return user && user.status !== 'disabled' ? { email: user.email } : null;
+      if (!user || user.status === 'disabled') return null;
+      // An application removed since the link was issued leaves the link valid, in the realm's look.
+      const application = link.applicationId ? await store.applications.get(link.applicationId) : null;
+      return { email: user.email, ...(application ? { application } : {}) };
     },
 
     /**

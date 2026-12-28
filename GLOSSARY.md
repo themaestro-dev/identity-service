@@ -15,6 +15,12 @@ Terms where identity-service's business language and code diverge, or that a con
   Not a Tenant — it groups credentials + roles + members but does **not** own or partition users
   (the realm and user pool stay single and shared, ADR-0018). Azure-AD-style "app registration."
 
+- **Look** — how the sign-in and set-password pages show for one application's clients: a name, a logo, colours,
+  a font from a fixed list, a heading, a line and two links, kept on the application's record and written only
+  by an operator ([API](docs/reference/api.md#an-applications-look)). Never script, markup, CSS or anything
+  fetched. The **realm's look** (configuration) is the fallback. The **frame** is what the issuer says whatever
+  the look: *Signing in to …* and the footer naming the realm.
+
 - **Credential** — an OAuth **client** *under* an application (`oauth_clients`, keyed by `applicationId` —
   ADR-0020): the auth material that authenticates *as* the application. A product is typically a
   **user-login (web) credential** (`password`/`authorization_code`) plus a **machine/runtime credential**

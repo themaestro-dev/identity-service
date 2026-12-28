@@ -32,6 +32,8 @@ vi.mock('../src/container.js', () => ({
   }
 }));
 
+const { CONFIG } = await import('../src/config.js');
+const { parseRealmLook } = await import('../src/look/rules.js');
 const { default: oauthRoutes } = await import('../src/routes/oauth-routes.js');
 const { default: passwordRoutes } = await import('../src/routes/password-routes.js');
 
@@ -91,5 +93,45 @@ describe('with no look and no realm look, the pages are as they were (US-0415 AC
       .toMatchFileSnapshot(snapshot('none-password-done'));
     stub.peek = vi.fn(async () => null);
     await expect(await received('/password?token=gone')).toMatchFileSnapshot(snapshot('none-password-invalid'));
+  });
+});
+
+const MARK = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8" fill="#123456"/></svg>';
+const LOOK = {
+  name: 'Acme',
+  logo: { svg: MARK },
+  colors: {
+    light: { accent: '#2140b0', background: '#ffffff', text: '#111111' },
+    dark: { accent: '#9db4ff', background: '#101218', text: '#f2f2f2' }
+  },
+  font: 'humanist',
+  heading: 'Welcome to Acme',
+  line: "Sign in to your shop's account.",
+  links: [{ label: 'Privacy', url: 'https://app.example.test/privacy' }]
+};
+
+describe.each([
+  ['an application\'s look', 'app', { _id: 'example', name: 'Example', look: LOOK }],
+  ['the realm\'s look', 'realm', { _id: 'example', name: 'Example' }]
+])('each page with %s', (_case, kind, application) => {
+  const config = CONFIG as any;
+  const before = { issuer: CONFIG.auth.jwtIssuer };
+  beforeAll(() => {
+    config.auth.jwtIssuer = 'https://id.example.test';
+    config.realmLook = parseRealmLook({ REALM_DISPLAY_NAME: 'Example Realm', REALM_ACCENT: '#f4731f', REALM_LOGO_SVG: MARK });
+  });
+  afterAll(() => {
+    config.auth.jwtIssuer = before.issuer;
+    config.realmLook = undefined;
+  });
+
+  it('the sign-in page', async () => {
+    stub.startAuthorization = vi.fn(async () => ({ mode: 'login', loginToken: 'tok-snapshot', ...CONTEXT, application }));
+    await expect(await received(AUTHORIZE)).toMatchFileSnapshot(snapshot(`${kind}-sign-in`));
+  });
+
+  it('the set-password form', async () => {
+    stub.peek = vi.fn(async () => ({ email: 'person@example.test', application }));
+    await expect(await received('/password?token=tok-snapshot')).toMatchFileSnapshot(snapshot(`${kind}-password-form`));
   });
 });

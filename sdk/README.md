@@ -75,6 +75,22 @@ A person's own connections (US-0403), with their own access token from the appli
 - `listConnections(token)` – `GET /v1/me/connections`: the connector clients of that application the person is signed in on (`clientId`, `name`, `since`).
 - `endConnection(token, clientId)` – `DELETE /v1/me/connections/{clientId}`: ends every sign-in of theirs on that client, so no refresh on it succeeds after; a token already issued lasts at most `accessTokenLifetimeMinutes`.
 
+An application's look on the sign-in pages (US-0415; [rules](../docs/reference/api.md#an-applications-look)), with an admin token:
+
+- `getApplicationLook(token, applicationId)` – `GET /admin/v1/applications/{id}/look`: the look, or `null`.
+- `setApplicationLook(token, applicationId, look)` – `PUT` the same: saves it, or removes it with `null`. The operator's own token only.
+- `previewApplicationLook(token, applicationId, look)` – `POST …/look/preview`: the sign-in page with the unsaved look, as HTML. The operator's own token only.
+
+A refusal throws with `error.status` and `error.details` (`error`, `error_description`, `field`):
+
+```ts
+try {
+  await auth.setApplicationLook(operatorToken, 'shop', { heading: 'Welcome', font: 'serif' });
+} catch (e: any) {
+  console.log(e.details.field, e.details.error_description);
+}
+```
+
 Machine + legacy:
 
 - `requestClientCredentialsToken(options)` – `POST /oauth2/token` (client credentials grant).
@@ -89,7 +105,7 @@ Published to **GitHub Packages** (`npm.pkg.github.com`, `fps4` org) by the `publ
 cut a release: bump `version` in `sdk/package.json`, merge to `main`, then push a matching tag:
 
 ```bash
-git tag sdk-v0.2.0 && git push origin sdk-v0.2.0
+git tag sdk-v0.3.0 && git push origin sdk-v0.3.0
 ```
 
 The workflow verifies the tag matches `package.json`, builds, and publishes (a fresh `dist/` is rebuilt
