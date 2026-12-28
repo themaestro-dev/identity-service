@@ -4,6 +4,7 @@ import { hashSecret } from '../utils/hash.js';
 import { rotateSigningKey, listPublicKeys } from '../utils/key-store.js';
 import { activeSessionsOf, endSessionsInBatches, SessionsCutShort } from './person-sessions.js';
 import { generateInviteCode, inviteCodeDigest, deriveInviteStatus } from './invites.js';
+import { operatorStanding, OPERATOR_GUARD } from './operators.js';
 import type { Logger } from '../utils/logger.js';
 import type { AppRole, AssignmentDocument, OAuthClientDocument, UserDocument } from '../models/index.js';
 import { ConditionFailed, type Store, type Transaction } from '../db/index.js';
@@ -223,13 +224,64 @@ export function createAdminService(deps: AdminServiceDependencies) {
   const effectiveRoles = (a: { roles?: string[]; status?: string } | null | undefined): string[] =>
     a && a.status !== 'suspended' ? (a.roles ?? []) : [];
 
+  // --- The acts the service refuses (maestro ADR-0088 §2) ---
+
+  /** A person does not take their own user away. The actor is compared as a principal, so it holds for either door. */
+  function refuseOwnUser(user: UserDocument, act: 'disable' | 'delete', ctx?: ActContext): void {
+    if (!ctx || ctx.actor.principal !== user.principalId) return;
+    throw new AdminServiceError(`You cannot ${act} your own user. Another operator has to do it.`, 409, 'own_user');
+  }
+
+  /**
+   * Inside the act's transaction, before this person stops counting as an operator: refuse if nobody else
+   * could operate the realm, else advance the guard. The guard is read before the realm is, so of two such
+   * acts that read the same realm one fails its condition, is run again from its reads and is refused.
+   */
+  async function keepAnOperator(tx: Transaction, userId: string): Promise<void> {
+    const seen = await store.counters.read(OPERATOR_GUARD);
+    const standing = await operatorStanding(store);
+    if (!(await store.assignments.listByUser(userId)).some(standing.confers)) return;
+    const user = await store.users.get(userId);
+    if (!user || user.status === 'disabled') return;
+    if (!(await standing.hasAnother(userId))) {
+      throw new AdminServiceError(
+        `${user.email} is the last person who can operate the realm: nobody else holds an operator role (${CONFIG.admin.operatorRoles.join(', ')}) with an account that is not disabled and a way to sign in. Give another person the role first.`,
+        409, 'last_operator'
+      );
+    }
+    store.counters.advance(tx, OPERATOR_GUARD, seen, 1);
+  }
+
+  /** A role somebody holds stays in its catalogue; a suspended assignment holds its roles too. */
+  async function refuseHeldRoleRemoval(application: { _id: string; roles?: AppRole[] }, catalogue: AppRole[]): Promise<void> {
+    const kept = new Set(catalogue.map((r) => r.key));
+    const removed = (application.roles ?? []).map((r) => r.key).filter((key) => !kept.has(key));
+    if (removed.length === 0) return;
+    const members = await store.assignments.listByApplicationConsistently(application._id);
+    const users = await store.users.getMany(members.map((a) => a.userId));
+    const emails = new Map(users.map((u) => [u._id, u.email]));
+    const held = removed.flatMap((role) => {
+      const holders = members
+        .filter((a) => a.roles?.includes(role) && emails.has(a.userId))
+        .map((a) => `${emails.get(a.userId)}${a.status === 'suspended' ? ' (suspended)' : ''}`)
+        .sort();
+      return holders.length > 0 ? [`"${role}" is held by ${holders.join(', ')}`] : [];
+    });
+    if (held.length === 0) return;
+    throw new AdminServiceError(`The catalogue was not saved: role ${held.join('; role ')}. Take the role from each of them before removing it.`, 409, 'role_held');
+  }
+
   /**
    * Revoke a set of assignments, each with the seats it conferred, one transaction per assignment — what
    * a deletion cascades to. A transaction holds at most a hundred writes and an application may have more
    * members than that; each step is atomic on its own, the counter serialises them, and a run cut short
    * leaves the rest to the next call. Events chain by causation to the first of the whole act.
    */
-  async function revokeAssignments(assignments: AssignmentDocument[], recorder: Recorder | null): Promise<string | null> {
+  async function revokeAssignments(
+    assignments: AssignmentDocument[],
+    recorder: Recorder | null,
+    guard?: (tx: Transaction, assignment: AssignmentDocument) => Promise<void>
+  ): Promise<string | null> {
     let causation: string | null = null;
     for (const a of assignments) {
       const roles = effectiveRoles(a);
@@ -237,6 +289,7 @@ export function createAdminService(deps: AdminServiceDependencies) {
       const user = recorder && roles.length > 0 ? await store.users.get(a.userId) : null;
       const principal = user ? await ensureUserPrincipal(store, user) : null;
       const emitted = await transact(async (tx) => {
+        await guard?.(tx, a);
         store.assignments.delete(tx, a.userId, a.applicationId);
         return recorder && principal ? recorder.emit(tx, seatChanges(principal.id, a.applicationId, roles, []), causation) : [];
       });
@@ -300,10 +353,10 @@ export function createAdminService(deps: AdminServiceDependencies) {
     return app.roles ?? [];
   }
 
-  /** Replace an application's role catalogue. Roles already granted to users that are no longer in the
-   *  catalogue are NOT retroactively pruned — surface that in the console and re-assign as needed. */
+  /** Replace an application's role catalogue. A role a member holds cannot be dropped from it. */
   async function setApplicationRoles(applicationId: string, roles: AppRole[]): Promise<AppRole[]> {
     const catalogue = normalizeRoleCatalogue(roles);
+    await refuseHeldRoleRemoval(await getApplication(applicationId), catalogue);
     const updated = await store.applications.update(applicationId, { roles: catalogue, updatedAt: nowFn() });
     if (!updated) throw new AdminServiceError('Application not found', 404, 'application_not_found');
     deps.logger?.info?.({ applicationId, roles: catalogue.length }, 'admin set application role catalogue');
@@ -497,8 +550,10 @@ export function createAdminService(deps: AdminServiceDependencies) {
     const normalized = email.trim().toLowerCase();
     const user = await store.users.getByEmail(normalized);
     if (!user) throw new AdminServiceError('User not found', 404, 'user_not_found');
+    if (status === 'disabled') refuseOwnUser(user, 'disable', ctx);
     const principal = recorder ? await ensureUserPrincipal(store, user) : null;
     await transact(async (tx) => {
+      if (status === 'disabled') await keepAnOperator(tx, user._id);
       store.users.updateIn(tx, user._id, { status, updatedAt: nowFn() });
       if (!recorder || !principal) return;
       const acts: Act[] = [];
@@ -588,8 +643,17 @@ export function createAdminService(deps: AdminServiceDependencies) {
     const normalized = email.trim().toLowerCase();
     const user = await store.users.getByEmail(normalized);
     if (!user) throw new AdminServiceError('User not found', 404, 'user_not_found');
+    refuseOwnUser(user, 'delete', ctx);
     const principal = recorder ? await ensureUserPrincipal(store, user) : null;
-    const causation = await revokeAssignments(await store.assignments.listByUser(user._id), recorder);
+    // The assignments that make them an operator go first, each behind the guard: a refusal then has
+    // changed nothing, and a second act made at the same moment no longer counts this person.
+    const standing = await operatorStanding(store);
+    const held = await store.assignments.listByUser(user._id);
+    const causation = await revokeAssignments(
+      [...held.filter(standing.confers), ...held.filter((a) => !standing.confers(a))],
+      recorder,
+      async (tx, a) => { if (standing.confers(a)) await keepAnOperator(tx, user._id); }
+    );
     await transact(async (tx) => {
       const acts: Act[] = [];
       if (recorder && principal) {

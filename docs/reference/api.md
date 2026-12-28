@@ -2,7 +2,7 @@
 title: identity-service API
 summary: The identity-service endpoint contract — OAuth 2.0 token issuance, legacy sessions, JWKS, and the authenticated /admin/v1 management plane.
 status: current
-last_updated: 2026-09-20
+last_updated: 2026-12-28
 owners: [architect]
 related:
   - docs/design/architecture.md
@@ -719,7 +719,7 @@ and the [admin console](../../console/README.md) all sit on the same service lay
 | `POST /applications` | `admin:clients` | Create an application (ADR-0020): body `{ id?, name, audience?, roles?, resources? }` — `roles: AppRole[]` is the app's **role catalogue** (`AppRole = { key, name?, description? }`, ADR-0019); `audience` is the default token `aud`; `resources: string[]` is the **protected-resource registry** (ADR-0009 Phase 2). |
 | `DELETE /applications/{id}` | `admin:clients` | Delete an application. |
 | `GET /applications/{id}/roles` | `admin:clients` | Read the application's role catalogue (`AppRole[]`, ADR-0019). |
-| `PUT /applications/{id}/roles` | `admin:clients` | Replace the application's role catalogue (`{ roles: AppRole[] }`, ADR-0019). |
+| `PUT /applications/{id}/roles` | `admin:clients` | Replace the application's role catalogue (`{ roles: AppRole[] }`, ADR-0019). A role a member holds cannot be dropped: `409 role_held` ([what the plane refuses](#what-the-plane-refuses)). |
 | `GET /applications/{id}/resources` | `admin:clients` | Read the application's protected-resource registry (`string[]`, ADR-0009 Phase 2). |
 | `PUT /applications/{id}/resources` | `admin:clients` | Replace it (`{ resources: string[] }`). Each entry must be an absolute, fragment-free URI — a `resource` indicator is exact-string-matched, so anything else could never match what a client sends and is refused `400 invalid_input`. |
 | `GET /applications/{id}/members` | `admin:clients` | List the users assigned to this application and their app-scoped roles (ADR-0019). |
@@ -730,7 +730,8 @@ and the [admin console](../../console/README.md) all sit on the same service lay
 | `GET /users` | `admin:users` | List users (local + federated), including each user's linked `identities[]`; never returns `passwordHash`. Users no longer carry a `roles` field (ADR-0019). |
 | `POST /users` | `admin:users` | Create a local user — body `{ email, password }` (**no** `roles`; entitlement is granted separately via an assignment — ADR-0019). |
 | `POST /users/reset-password` | `admin:users` | Reset a local user's password (`{ email, password }`). |
-| `POST /users/status` | `admin:users` | Set user status (`active` \| `disabled`) — enforced on **all** login paths, Google included (RQ-0011). |
+| `POST /users/status` | `admin:users` | Set user status (`active` \| `disabled`) — enforced on **all** login paths, Google included (RQ-0011). Disabling oneself is `409 own_user`, the last operator `409 last_operator` ([what the plane refuses](#what-the-plane-refuses)). |
+| `POST /users/delete` | `admin:users` | Delete a user and their assignments (`{ email }`). Deleting oneself is `409 own_user`, the last operator `409 last_operator` ([what the plane refuses](#what-the-plane-refuses)). |
 | `POST /users/sessions/revoke` | `admin:users` | End a person's sign-ins: `{ email, clientId? }` — every session of the person on that client, or on all of theirs when `clientId` is omitted. The MCP tool `revoke_sessions` is the same act. See [Ending a person's sessions](#ending-a-persons-sessions). |
 | `POST /users/unlock` | `admin:users` | Clear brute-force lockout counters. |
 | `POST /users/link-identity` | `admin:users` | Link a federated identity onto a user (`{ email, provider:"google", subject, identityEmail?, emailVerified? }`); `409 identity_linked` if already owned (RQ-0011). |
@@ -746,6 +747,36 @@ and the [admin console](../../console/README.md) all sit on the same service lay
 | `GET /keys` | `admin:keys` | Inspect `key_store` status. |
 | `GET /stats` | `admin:stats` | Aggregate counts for the dashboards (see below). |
 | `GET /audit` | `admin:stats` | Query the audit log. |
+
+#### What the plane refuses
+
+Three acts are refused whoever asks, a machine client with the `admin` scope included, so that a realm is not
+left with a member holding a role that does not exist, or with nobody to operate it (maestro ADR-0088 §2). A
+refusal is `409` with `error` and an `error_description` written for a person, and **nothing changes**. The MCP
+tools refuse alike, with the same sentence as `Error: …` in a result marked `isError` (`set_application_roles`,
+`set_user_status`; deleting a user is HTTP only).
+
+| `error` | When | `error_description` |
+|---|---|---|
+| `role_held` | `PUT /applications/{id}/roles` would drop a role that a member of the application holds, a suspended assignment's roles included. Every other change to a catalogue is saved. | `The catalogue was not saved: role "lead" is held by a@example.test, b@example.test (suspended). Take the role from each of them before removing it.` — each dropped role that is held, with all who hold it |
+| `own_user` | An operator disables (`POST /users/status`) or deletes (`POST /users/delete`) their own user. | `You cannot disable your own user. Another operator has to do it.` (or `delete`) |
+| `last_operator` | Anyone disables or deletes the only person left who can operate the realm. | `a@example.test is the last person who can operate the realm: nobody else holds an operator role (platform_admin) with an account that is not disabled and a way to sign in. Give another person the role first.` |
+
+**Who can operate the realm** is read as the plane reads an operator's token ([above](#authentication--scopes)).
+A person counts when all of these hold:
+
+- their account is not `disabled` (a lockout for failed sign-ins ends by itself and is not counted against them);
+- they have an **active** assignment with a role in `ADMIN_OPERATOR_ROLES`, on the application of a client
+  named in `ADMIN_OPERATOR_CLIENTS` (unnamed, on any application that has a client);
+- they can sign in to such a client: a password for the `password` grant or the service's own sign-in form, a
+  linked Google identity where that client's sign-in goes to Google.
+
+Of two acts made at the same moment, such as two operators disabling each other, one is carried out and the
+other is refused: each advances one counter in its own transaction. What these refusals do **not** cover:
+taking the operator role or the assignment away (`/assignments/update`, `/assignments/revoke`), removing or
+changing the operator's client, a change of `ADMIN_OPERATOR_CLIENTS`, and the operator CLIs that write the
+table directly (the seed, `manage-users`). A role granted in the very moment it is dropped from its catalogue
+can also slip through; saving the catalogue with it again puts that right.
 
 #### Ending a person's sessions
 
