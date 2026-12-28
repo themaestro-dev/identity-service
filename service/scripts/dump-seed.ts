@@ -12,7 +12,8 @@
  * SECRETS ARE NOT RECOVERABLE (one-way hashes). Credentials are dumped WITHOUT `secret`; a confidential
  * credential needs a `secret: ${ENV}` added before a fresh-db rebuild (the script warns). Users are
  * omitted by default; `--include-users` emits them with `${SEED_<USER>_PASSWORD}` placeholders and their
- * per-application assignments.
+ * per-application assignments. An application's look on the sign-in pages is NOT in the seed, which has no
+ * field for it: the script warns for each one it leaves out.
  */
 import process from 'process';
 import { writeFileSync } from 'fs';
@@ -30,7 +31,7 @@ function parseFlags(): Flags {
 
 /** Minimal shapes the builder needs from the documents (kept loose so tests need no table). */
 export interface DumpAppRole { key: string; name?: string; description?: string }
-export interface DumpApplication { _id: string; name?: string; audience?: string; roles?: DumpAppRole[]; resources?: string[] }
+export interface DumpApplication { _id: string; name?: string; audience?: string; roles?: DumpAppRole[]; resources?: string[]; look?: unknown }
 export interface DumpCredential { _id: string; applicationId?: string; name?: string; grantTypes?: string[]; audience?: string; redirectUris?: string[]; scopes?: string[]; resources?: string[]; isConfidential?: boolean; subject?: string; claims?: Record<string, unknown> }
 export interface DumpUser { _id: string; email: string; status?: string }
 export interface DumpAssignment { userId: string; applicationId: string; roles?: string[] }
@@ -68,6 +69,13 @@ export function buildSeed(
   for (const c of credentials) {
     const key = c.applicationId ?? '';
     (credsByApp.get(key) ?? credsByApp.set(key, []).get(key)!).push(c);
+  }
+
+  // The seed has no `look` (a file that held one would be loaded without it), so it is said, not written.
+  for (const app of applications) {
+    if (app.look) {
+      warnings.push(`application '${app._id}' has a look on the sign-in pages, which this file does NOT hold: a realm rebuilt from it loses it. Keep it with GET /admin/v1/applications/${app._id}/look and put it back with PUT`);
+    }
   }
 
   const dumpedApps = applications.map((app) => compact({

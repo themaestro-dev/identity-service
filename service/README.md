@@ -38,6 +38,7 @@ npm start
 Optional:
 - `CORS_ORIGINS` – comma-separated, deployment-wide allow-list of browser origins.
 - `PUBLIC_PAGES_BASE_URL` – the public base of the interactive pages: the origin both metadata documents advertise the authorize endpoint on, when that is not the issuer's. Unset, it is the issuer. Anything but a canonical origin (`https`, or `http` for `localhost`) stops the start ([deployment configuration](../docs/guides/tenant-config.md#the-sign-in-page-on-a-domain-of-its-own)).
+- `REALM_DISPLAY_NAME`, `REALM_ACCENT`, `REALM_LOGO_SVG` – the realm's look on the sign-in and set-password pages, where the application has none of its own. Optional; a value that breaks the rules stops the start ([deployment configuration](../docs/guides/tenant-config.md#the-realms-look)).
 - `AUTH_REGISTRATION_MODE` – self-registration mode: `open` (default) \| `invite` \| `closed`.
 - `AUTH_LOCAL_IDP_ENABLED` – enable the local email/password IdP (default `true`).
 - `AUTH_ALLOWED_ROLES` – comma-separated role vocabulary validated at seed time (optional).

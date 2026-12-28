@@ -6,7 +6,7 @@ import { activeSessionsOf, endSessionsInBatches, SessionsCutShort } from './pers
 import { generateInviteCode, inviteCodeDigest, deriveInviteStatus } from './invites.js';
 import { operatorStanding, OPERATOR_GUARD } from './operators.js';
 import type { Logger } from '../utils/logger.js';
-import type { AppRole, AssignmentDocument, OAuthClientDocument, UserDocument } from '../models/index.js';
+import type { AppRole, ApplicationDocument, AssignmentDocument, OAuthClientDocument, UserDocument } from '../models/index.js';
 import { ConditionFailed, type Store, type Transaction } from '../db/index.js';
 import {
   ActRefused,
@@ -310,14 +310,17 @@ export function createAdminService(deps: AdminServiceDependencies) {
 
   // --- Applications (ADR-0020): the product-level registration ---
 
+  /** An application without its look, which has a read of its own (services/looks.ts): a logo is bulk. */
+  const withoutLook = ({ look: _look, ...rest }: ApplicationDocument) => rest;
+
   async function listApplications() {
-    return store.applications.list();
+    return (await store.applications.list()).map(withoutLook);
   }
 
   async function getApplication(id: string) {
     const app = await store.applications.get(id);
     if (!app) throw new AdminServiceError('Application not found', 404, 'application_not_found');
-    return app;
+    return withoutLook(app);
   }
 
   /** Create an application. */

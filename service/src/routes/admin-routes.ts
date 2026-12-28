@@ -1,7 +1,9 @@
 import express from 'express';
 import type { Request, Response } from 'express';
-import { adminService, metricsRecorder, passwordLinkService, store } from '../container.js';
-import { requireAdmin, ADMIN_SCOPES } from '../core/admin-auth.js';
+import { adminService, lookService, metricsRecorder, passwordLinkService, store } from '../container.js';
+import { requireAdmin, requireOperator, ADMIN_SCOPES } from '../core/admin-auth.js';
+import { frameFor, pageHeaders, signInPage } from '../look/page.js';
+import { LookRefused } from '../look/rules.js';
 import { AdminServiceError } from '../services/admin.js';
 import { UserServiceError } from '../services/users.js';
 import { createRateLimiter } from '../utils/rate-limit.js';
@@ -60,6 +62,10 @@ async function actOf(req: Request): Promise<ActContext> {
 }
 
 function handleError(res: Response, error: unknown): Response {
+  // A look refused names its field, so a screen can put the sentence beside it.
+  if (error instanceof LookRefused) {
+    return res.status(error.status).json({ error: error.code, error_description: error.message, field: error.field });
+  }
   if (error instanceof AdminServiceError || error instanceof UserServiceError) {
     return res.status(error.status).json({ error: error.code, error_description: error.message });
   }
@@ -128,6 +134,38 @@ router.put('/applications/:id/resources', requireAdmin(ADMIN_SCOPES.clients), as
     const resources = await adminService.setApplicationResources(req.params.id, req.body?.resources ?? []);
     audit(req, res, 'application.setResources', { type: 'application', id: req.params.id }, { resources });
     res.json({ resources });
+  } catch (e) { handleError(res, e); }
+});
+
+// The application's look (maestro ADR-0088 §3, US-0415): how the sign-in and set-password pages look for
+// its clients. Read with the other registration reads; written and previewed by the operator alone.
+const lookLimiter = createRateLimiter({
+  limit: CONFIG.admin.rateLimit.perIpPerMinute,
+  globalLimit: CONFIG.admin.rateLimit.globalPerMinute
+});
+
+router.get('/applications/:id/look', requireAdmin(ADMIN_SCOPES.clients), async (req, res) => {
+  try {
+    res.json({ look: await lookService.get(req.params.id) });
+  } catch (e) { handleError(res, e); }
+});
+
+// The audit entry is written in the save's own transaction (services/looks.ts).
+router.put('/applications/:id/look', lookLimiter, requireAdmin(ADMIN_SCOPES.clients), requireOperator, async (req, res) => {
+  try {
+    const look = await lookService.set(req.params.id, req.body?.look, {
+      subject: req.admin?.subject, prn: req.admin?.prn, method: req.method, path: req.originalUrl
+    });
+    res.json({ look });
+  } catch (e) { handleError(res, e); }
+});
+
+// The sign-in page itself, rendered with a look that is not saved (§3.8).
+router.post('/applications/:id/look/preview', lookLimiter, requireAdmin(ADMIN_SCOPES.clients), requireOperator, async (req, res) => {
+  try {
+    const application = await lookService.preview(req.params.id, req.body?.look);
+    const frame = frameFor({ application, realmLook: CONFIG.realmLook, pageBase: CONFIG.oauth.publicPagesBaseUrl ?? CONFIG.auth.jwtIssuer });
+    res.status(200).set(pageHeaders(frame, "'none'")).send(signInPage({ frame, preview: true }));
   } catch (e) { handleError(res, e); }
 });
 
@@ -213,13 +251,17 @@ const passwordLinkLimiter = createRateLimiter({
 router.post('/users/password-link', passwordLinkLimiter, requireAdmin(ADMIN_SCOPES.users), async (req, res) => {
   try {
     const hours = req.body?.hours !== undefined ? Number(req.body.hours) : undefined;
+    const applicationId = typeof req.body?.applicationId === 'string' ? req.body.applicationId : undefined;
     const link = await passwordLinkService.issue({
       ...(typeof req.body?.email === 'string' ? { email: req.body.email } : {}),
       ...(typeof req.body?.userId === 'string' ? { userId: req.body.userId } : {}),
+      ...(applicationId !== undefined ? { applicationId } : {}),
       ...(hours !== undefined ? { hours } : {}),
       createdBy: req.admin?.subject ?? req.admin?.clientId
     });
-    audit(req, res, 'user.password_link', { type: 'user', id: link.email }, { expiresAt: link.expiresAt.toISOString() });
+    audit(req, res, 'user.password_link', { type: 'user', id: link.email }, {
+      expiresAt: link.expiresAt.toISOString(), ...(applicationId?.trim() ? { applicationId: applicationId.trim() } : {})
+    });
     res.status(201).json({ url: link.url, email: link.email, expiresAt: link.expiresAt.toISOString() });
   } catch (e) { handleError(res, e); }
 });

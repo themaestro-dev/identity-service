@@ -1,4 +1,5 @@
 import dotenv from 'dotenv';
+import { parseRealmLook } from './look/rules.js';
 
 dotenv.config();
 
@@ -209,6 +210,10 @@ export const CONFIG = {
     staticOrigins: parseOrigins(process.env.CORS_ORIGINS),
     allowedMethods: ['GET', 'POST', 'PUT', 'PATCH', 'OPTIONS']
   },
+  // The realm's look (maestro ADR-0088 §3.6, US-0415): what a page shows where the application has no look
+  // of its own. REALM_DISPLAY_NAME, REALM_ACCENT and REALM_LOGO_SVG, held to the rules of an application's
+  // look; a bad value stops the start. None set: no realm look, and the pages are as they were.
+  realmLook: parseRealmLook(process.env),
   // Approval requests (maestro ADR-0063): an agent or a service asks a named person to authorise acts.
   // Fixed rules, not deployment knobs: a request lives 15 minutes unless it asks for longer, and never
   // longer than 24 hours; the rest are ceilings that keep one request inside one table item.

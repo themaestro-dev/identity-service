@@ -337,7 +337,7 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
 
     deps.logger?.info?.({ clientId: client._id, idp: idpKind }, 'started user authorization');
     if (idpKind === 'local') {
-      return { mode: 'login', loginToken: loginToken as string, clientName: client.name, redirectUri: input.redirectUri };
+      return { mode: 'login', loginToken: loginToken as string, clientName: client.name, redirectUri: input.redirectUri, application };
     }
     return {
       mode: 'redirect',
@@ -351,13 +351,14 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
    * consumes the login nor reveals anything the consumer did not already supply. Null when the login is
    * unknown, expired, or already used.
    */
-  async function getLoginContext(loginToken: string): Promise<{ redirectUri: string; clientName?: string } | null> {
+  async function getLoginContext(loginToken: string): Promise<{ redirectUri: string; clientName?: string; application?: ApplicationDocument } | null> {
     if (!loginToken) return null;
     const record = await pendingByLoginToken(loginToken);
     if (!record?.consumerRedirectUri) return null;
     if (record.expiresAt && record.expiresAt.getTime() < nowFn().getTime()) return null;
     const client = await store.clients.get(record.clientId);
-    return { redirectUri: record.consumerRedirectUri, clientName: client?.name };
+    const application = client?.applicationId ? await store.applications.get(client.applicationId) : null;
+    return { redirectUri: record.consumerRedirectUri, clientName: client?.name, application: application ?? undefined };
   }
 
   /**

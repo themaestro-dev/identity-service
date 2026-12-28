@@ -195,6 +195,22 @@ export function requireAdmin(areaScope: string) {
   };
 }
 
+/**
+ * After `requireAdmin`: an act only the realm's operator makes — a person holding an operator role, signed
+ * in through a client the tenant names (maestro ADR-0088 §2, §3.6). A machine credential is refused,
+ * whatever its scopes, so no credential bound to a product ever makes it.
+ */
+export function requireOperator(req: Request, res: Response, next: NextFunction): void {
+  if (req.admin?.kind !== 'operator') {
+    res.status(403).json({
+      error: 'forbidden',
+      error_description: 'Only an operator may do this: a person holding an operator role, signed in through a client named in ADMIN_OPERATOR_CLIENTS. A client-credentials token may not.'
+    });
+    return;
+  }
+  next();
+}
+
 /** Admin scope constants for the route table. */
 export const ADMIN_SCOPES = {
   clients: 'admin:clients',

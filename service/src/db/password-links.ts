@@ -19,6 +19,8 @@ export interface PasswordLinkDocument {
   expiresAt: Date;
   createdAt: Date;
   createdBy?: string;   // the operator: an admin subject, a CLI user, the seed
+  /** The application the link was given for, whose look the page takes (US-0415). */
+  applicationId?: string;
 }
 
 export function passwordLinks(db: Db) {

@@ -2,6 +2,7 @@ import express from 'express';
 import type { Request, Response } from 'express';
 import { oauthServer } from '../container.js';
 import { CONFIG } from '../config.js';
+import { frameFor, pageHeaders, signInPage, unknownClientPage, type Frame, type FramedApplication } from '../look/page.js';
 import { createRateLimiter } from '../utils/rate-limit.js';
 import {
   OAuthError,
@@ -69,10 +70,18 @@ router.get('/authorize', authorizeLimiter, async (req: Request, res: Response) =
       resource: req.query?.resource ? String(req.query.resource) : undefined
     });
     if (result.mode === 'login') {
-      return sendLoginPage(res, { loginToken: result.loginToken, redirectUri: result.redirectUri, clientName: result.clientName });
+      return sendLoginPage(res, {
+        loginToken: result.loginToken, redirectUri: result.redirectUri, clientName: result.clientName, application: result.application
+      });
     }
     return res.redirect(302, result.redirectTo);
   } catch (error: any) {
+    // An unknown client has no application, so the page that refuses it takes the realm's look; with no
+    // realm look it is the OAuth error it always was.
+    const realm = error instanceof InvalidClientError ? frameOf() : undefined;
+    if (realm) {
+      return res.status(401).set(pageHeaders(realm)).send(unknownClientPage(realm));
+    }
     if (error instanceof OAuthError) {
       // Cannot trust an unvalidated redirect_uri here — surface the error directly, no redirect.
       return handleError(res, error);
@@ -104,6 +113,7 @@ router.post('/authorize/login', loginLimiter, async (req: Request, res: Response
         loginToken,
         redirectUri: context?.redirectUri,
         clientName: context?.clientName,
+        application: context?.application,
         error: error.description ?? error.message,
         status: 401
       });
@@ -210,15 +220,6 @@ function userTokenBody(token: {
   };
 }
 
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
 /**
  * The origin of a pre-registered redirect URI, as a CSP source expression. Returns undefined for
  * anything unparseable, so a bad value degrades to a stricter policy rather than a broken one.
@@ -233,13 +234,12 @@ function redirectOrigin(redirectUri?: string): string | undefined {
 }
 
 /**
- * The first-party login page (RQ-0002). Hand-rendered rather than templated: the service ships no view
- * engine, and an authentication page is the last place to add a dependency for the sake of syntax.
- * Every interpolated value is escaped.
+ * The first-party login page (RQ-0002), rendered by look/page.ts in the application's look, else the
+ * realm's (US-0415).
  *
- * Headers matter as much as the markup here — `no-store` keeps the form (and any typed credential) out
- * of caches, and the CSP forbids scripts entirely and blocks framing, so the page cannot be clickjacked
- * into approving a login.
+ * Headers matter as much as the markup — `no-store` keeps the form (and any typed credential) out of
+ * caches, and the CSP forbids scripts entirely and blocks framing, so the page cannot be clickjacked into
+ * approving a login.
  *
  * `form-action` needs care. It must list the consumer's redirect origin as well as `'self'`, because
  * browsers check this directive against redirects that RESULT from the form submission, not just the
@@ -251,70 +251,19 @@ function redirectOrigin(redirectUri?: string): string | undefined {
  */
 function sendLoginPage(
   res: Response,
-  opts: { loginToken: string; redirectUri?: string; clientName?: string; error?: string; status?: number }
+  opts: { loginToken: string; redirectUri?: string; clientName?: string; application?: FramedApplication; error?: string; status?: number }
 ) {
   const formAction = ["'self'", redirectOrigin(opts.redirectUri)].filter(Boolean).join(' ');
-  const banner = opts.error
-    ? `<p class="error" role="alert">${escapeHtml(opts.error)}</p>`
-    : '';
-  // Where the password leads: the client's name, as the seed has it, above the form. Escaped like the rest;
-  // a client with no name shows none rather than an empty line.
-  const signingInTo = opts.clientName
-    ? `<p class="client">Signing in to <strong>${escapeHtml(opts.clientName)}</strong></p>`
-    : '';
-  const html = `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex, nofollow">
-<title>Sign in</title>
-<style>
-  :root { color-scheme: light dark; }
-  body { margin: 0; min-height: 100vh; display: grid; place-items: center;
-         font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
-         background: Canvas; color: CanvasText; }
-  main { width: min(22rem, calc(100vw - 3rem)); padding: 2rem 0; }
-  h1 { font-size: 1.25rem; margin: 0 0 1.5rem; }
-  label { display: block; margin: 0 0 .35rem; font-weight: 500; }
-  input { width: 100%; box-sizing: border-box; padding: .55rem .65rem; margin: 0 0 1rem;
-          font: inherit; border: 1px solid GrayText; border-radius: .375rem;
-          background: Field; color: FieldText; }
-  button { width: 100%; padding: .6rem; font: inherit; font-weight: 600; cursor: pointer;
-           border: 0; border-radius: .375rem; background: Highlight; color: HighlightText; }
-  .client { margin: 0 0 1.25rem; overflow-wrap: anywhere; }
-  .error { padding: .6rem .75rem; margin: 0 0 1rem; border-radius: .375rem;
-           background: color-mix(in srgb, Mark 40%, Canvas); font-size: .9rem; }
-</style>
-</head>
-<body>
-<main>
-  <h1>Sign in</h1>
-  ${signingInTo}
-  ${banner}
-  <form method="post" action="/oauth2/authorize/login" autocomplete="on">
-    <input type="hidden" name="login_token" value="${escapeHtml(opts.loginToken)}">
-    <label for="email">Email</label>
-    <input id="email" name="email" type="email" autocomplete="username" required autofocus>
-    <label for="password">Password</label>
-    <input id="password" name="password" type="password" autocomplete="current-password" required>
-    <button type="submit">Sign in</button>
-  </form>
-</main>
-</body>
-</html>`;
-
+  const frame = frameOf(opts.application);
   return res
     .status(opts.status ?? 200)
-    .set({
-      'Content-Type': 'text/html; charset=utf-8',
-      'Cache-Control': 'no-store',
-      'X-Frame-Options': 'DENY',
-      'Referrer-Policy': 'no-referrer',
-      'Content-Security-Policy':
-        `default-src 'none'; style-src 'unsafe-inline'; form-action ${formAction}; frame-ancestors 'none'; base-uri 'none'`
-    })
-    .send(html);
+    .set(pageHeaders(frame, formAction))
+    .send(signInPage({ frame, clientName: opts.clientName, loginToken: opts.loginToken, error: opts.error }));
+}
+
+/** The page's frame, naming the host the sign-in page is served on (`PUBLIC_PAGES_BASE_URL`, else the issuer). */
+function frameOf(application?: FramedApplication): Frame | undefined {
+  return frameFor({ application, realmLook: CONFIG.realmLook, pageBase: CONFIG.oauth.publicPagesBaseUrl ?? CONFIG.auth.jwtIssuer });
 }
 
 function parseScope(scopeParam: unknown): string[] {

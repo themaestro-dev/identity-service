@@ -6,7 +6,7 @@
  *
  *   tsx scripts/manage-users.ts create       --email=<e> --password=<p>
  *   tsx scripts/manage-users.ts set-password  --email=<e> --password=<p>
- *   tsx scripts/manage-users.ts password-link --email=<e> [--hours=24] [--issuer=<https://…>]   # a link the person sets their own password on
+ *   tsx scripts/manage-users.ts password-link --email=<e> [--hours=24] [--issuer=<https://…>] [--application=<id>]   # a link the person sets their own password on, in that application's look
  *   tsx scripts/manage-users.ts lock|unlock|disable|enable|delete --email=<e>
  *
  * Users are deployment-scoped (ADR-0018): email is the unique key, no tenant.
@@ -33,7 +33,7 @@ async function main() {
   const { command, args } = parseArgs();
   const email = args.get('email') ? normalizeEmail(args.get('email')!) : undefined;
   if (!command || !email) {
-    console.error('Usage: manage-users <create|set-password|password-link|lock|unlock|disable|enable|delete> --email=<e> [--password=<p>] [--hours=<h>] [--issuer=<url>]');
+    console.error('Usage: manage-users <create|set-password|password-link|lock|unlock|disable|enable|delete> --email=<e> [--password=<p>] [--hours=<h>] [--issuer=<url>] [--application=<id>]');
     process.exitCode = 2;
     return;
   }
@@ -70,7 +70,10 @@ async function main() {
       const hours = args.get('hours') ? Number(args.get('hours')) : undefined;
       const issuer = args.get('issuer');
       const links = createPasswordLinkService({ store, ...(issuer ? { issuer } : {}) });
-      const link = await links.issue({ email, ...(hours !== undefined ? { hours } : {}), createdBy: `manage-users:${process.env.USER ?? 'operator'}` });
+      const applicationId = args.get('application');
+      const link = await links.issue({
+        email, ...(hours !== undefined ? { hours } : {}), ...(applicationId ? { applicationId } : {}), createdBy: `manage-users:${process.env.USER ?? 'operator'}`
+      });
       console.log(`${link.url}\n(for ${link.email}; valid until ${link.expiresAt.toISOString()}; works once)`);
       break;
     }

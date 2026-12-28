@@ -93,6 +93,25 @@ PUBLIC_PAGES_BASE_URL=https://console.example.com  # where a person's browser si
   host, no default port, no path, query, fragment, credentials or trailing slash. Anything else stops the
   service at start, and the error names the setting.
 
+### The realm's look
+
+What the sign-in and set-password pages show where the application has no
+[look of its own](../reference/api.md#an-applications-look), and where there is no application to take one from:
+
+```
+REALM_DISPLAY_NAME=Example                       # above the form, and in the footer of every page with a look
+REALM_ACCENT=#2140b0                             # the button; its text is black or white, whichever reads better
+REALM_LOGO_SVG=<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8"/></svg>
+```
+
+- Each is optional; any one of them gives the realm a look. None set, the pages are as they are without looks.
+- They are held to the rules of an application's look (a name of at most 60 characters, a hex colour, a
+  sanitised SVG), and a value that breaks one stops the service at start, naming the setting.
+- A page with any look, an application's included, names the realm in its footer: `REALM_DISPLAY_NAME`, and the
+  host the page is served on. Set the name before giving an application a look.
+- **On AWS Lambda all of a function's environment variables together are at most 4 KB**, so the realm's logo has
+  to be far smaller than the 16 KB an application's may be: keep it to a kilobyte or two.
+
 ### Naming the clients an operator signs in with
 
 A person is an **operator** of the realm when their token's `roles` holds an operator role
