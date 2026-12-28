@@ -32,6 +32,16 @@ export function assignments(db: Db) {
       index: 'gsi1', keyCondition: '#pk = :pk', values: { ':pk': byApplication(applicationId) }
     }),
 
+    /**
+     * The same members, read consistently from the table: what a refusal rests on cannot come from the
+     * index, which may not yet show the last write. It reads every assignment of the realm, so it is for an
+     * administrator's rare act, never for a sign-in.
+     */
+    listByApplicationConsistently: (applicationId: string) => queryAll<AssignmentDocument>(db, {
+      keyCondition: '#pk = :pk', filter: '#applicationId = :applicationId',
+      names: { '#applicationId': 'applicationId' }, values: { ':pk': realmPartition(KIND), ':applicationId': applicationId }
+    }),
+
     countActive: () => count(db, {
       keyCondition: '#pk = :pk', filter: '#status = :active',
       names: { '#status': 'status' }, values: { ':pk': realmPartition(KIND), ':active': 'active' }
