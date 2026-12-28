@@ -43,7 +43,7 @@ import { OUTBOX_COUNTER } from '../src/db/index.js';
 import { handleRpc } from '../src/mcp/handler.js';
 import type { AdminPrincipal } from '../src/core/admin-auth.js';
 import { CONFIG } from '../src/config.js';
-import { ensureClientPrincipal, ensureUserPrincipal, actContextFor, type ActContext } from '../src/record/index.js';
+import { ensureUserPrincipal, actContextFor, type ActContext } from '../src/record/index.js';
 import type { AssignmentDocument, UserDocument } from '../src/models/index.js';
 import { fixtures } from './helpers/fixtures.js';
 import { testStore, type TestStore } from './helpers/store.js';
