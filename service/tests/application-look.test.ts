@@ -31,7 +31,8 @@ vi.mock('../src/db/index.js', async (importOriginal) => {
 });
 
 import { CONFIG } from '../src/config.js';
-import { contrast, parseLook, parseRealmLook, LookRefused } from '../src/look/rules.js';
+import { comparableName, contrast, parseLook, parseRealmLook, LookRefused } from '../src/look/rules.js';
+import { signInPage } from '../src/look/page.js';
 import { sanitiseSvg } from '../src/look/logo.js';
 import adminRoutes from '../src/routes/admin-routes.js';
 import oauthRoutes from '../src/routes/oauth-routes.js';
@@ -323,6 +324,79 @@ describe('the frame is the issuer\'s, whatever the look (AC-3)', () => {
     });
 });
 
+describe("a look's words stay words: none shows nothing, stacks or draws outside its box (AC-3)", () => {
+  /** What shows nothing, put in or after another application's name. */
+  const UNSEEN: [string, string][] = [
+    ['a variation selector after', 'Other Tool\uFE0F'],
+    ['a grapheme joiner inside', 'Other To\u034Fol'],
+    ['a Hangul filler after', 'Other Tool\u3164'],
+    ['a Mongolian selector inside', 'Other To\u180Bol'],
+    ['a supplementary selector after', 'Other Tool\u{E0100}'],
+    ['a blank Braille pattern after', 'Other Tool\u2800']
+  ];
+
+  it.each(UNSEEN)("a name with %s does not pass for the other's", async (_case, name) => {
+    const res = await save({ name });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: 'invalid_look', field: 'name' });
+    expect(await stored()).toBeUndefined();
+    // The second line: were one let in, the comparison would still read the two names as one.
+    expect(comparableName(name)).toBe(comparableName('Other Tool'));
+  });
+
+  it.each([
+    ['only a Hangul filler', '\u3164'],
+    ['only a blank Braille pattern', '\u2800'],
+    ['only combining marks', '\u0301'],
+    ['a zero-width joiner', 'Ac\u200Dme'],
+    ['a private-use character', 'Acme \uE000'],
+    ['an unassigned character', 'Acme \u{0378}']
+  ])('every text refuses %s, naming its field', async (_case, value) => {
+    for (const [look, field] of [
+      [{ name: value }, 'name'], [{ heading: value }, 'heading'], [{ line: value }, 'line'],
+      [{ links: [{ label: value, url: 'https://shop.example.test/p' }] }, 'links[0].label']
+    ] as const) {
+      const res = await save(look);
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ error: 'invalid_look', field });
+    }
+  });
+
+  it.each([
+    ['ten letters each under fifteen marks', { line: `W${'\u0333'.repeat(15)}`.repeat(10) }, 'line'],
+    ['one letter under 159 marks', { line: `W${'\u0301'.repeat(159)}` }, 'line'],
+    ['a label with marks above it', { links: [{ label: `Help${'\u030D'.repeat(20)}`, url: 'https://shop.example.test/p' }] }, 'links[0].label'],
+    ['five marks on one letter', { heading: `a${'\u0301'.repeat(5)}` }, 'heading']
+  ])('refuses %s', async (_case, look, field) => {
+    const res = await save(look);
+    expect(res.status).toBe(400);
+    expect((await res.json()).field).toBe(field);
+  });
+
+  it.each([
+    ['Vietnamese, decomposed', 'Đăng nhập tiếng Việt để tiếp tục'.normalize('NFD')],
+    ['Arabic with its vowel marks', 'مَرْحَبًا بِكُمْ، مُحَمَّدٌ'],
+    ['Hebrew with points and cantillation', 'בְּרֵאשִׁ֖ית בָּרָ֣א אֱלֹהִ֑ים'],
+    ['Devanagari', 'हिन्दी में साइन इन करें'],
+    ['Thai', 'เข้าสู่ระบบที่นี่ ผู้ใช้ใหม่'],
+    ['four marks on one letter', `a${'\u0301'.repeat(4)}`],
+    ['an emoji with no selector', 'Welcome 🙂']
+  ])('takes %s as it is', (_case, line) => {
+    expect(parseLook({ line })).toEqual({ line });
+  });
+
+  it("holds the realm's name from the environment to the same", () => {
+    for (const name of ['Realm\uFE0F', '\u3164', 'Realm\u2800', `R${'\u0333'.repeat(5)}`]) {
+      expect(() => parseRealmLook({ REALM_DISPLAY_NAME: name })).toThrow(/^REALM_DISPLAY_NAME is refused/);
+    }
+  });
+
+  it("paints the look's words, and the frame's, only inside their own boxes", () => {
+    const html = signInPage({ frame: { look: { heading: 'H', line: 'L' }, applicationName: 'A', realm: { host: 'id.example.test' } } });
+    expect(html).toContain('.brand, h1, .line, .links a, .client, .realm { overflow: hidden; overflow: clip; }');
+  });
+});
+
 describe('a write of a look is refused, naming the field (AC-4)', () => {
   const light = LOOK.colors.light;
   const colors = (scheme: 'light' | 'dark', change: Record<string, string>) =>
@@ -444,13 +518,18 @@ describe('a write of a look is refused, naming the field (AC-4)', () => {
   it.each([
     ["another application's name", 'Other Tool'],
     ['the same in another case and spacing', '  other   TOOL '],
-    ['the same in full-width letters', 'Ｏｔｈｅｒ Ｔｏｏｌ'],
-    ['the same with an invisible joiner', 'Other\u200D Tool']
+    ['the same in full-width letters', 'Ｏｔｈｅｒ Ｔｏｏｌ']
   ])('a name that is %s', async (_case, name) => {
     const res = await save({ name });
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({ error: 'name_held', field: 'name' });
     expect(await stored()).toBeUndefined();
+  });
+
+  it("another application's name even where its registered name holds an invisible joiner or a blank", async () => {
+    for (const registered of ['Other To\u200Dol', 'Other\u2800Tool', 'Other Tool\u3164']) {
+      expect(comparableName(registered)).toBe(comparableName('Other Tool'));
+    }
   });
 
   it("a name another application's look already holds; an application keeps its own", async () => {
@@ -595,6 +674,16 @@ describe('what is kept of a logo', () => {
     expect(kept).toContain('fill="url(#a)"');
     expect(sanitiseSvg(kept)).toBe(kept);
     expect(parseLook(parseLook({ logo: { svg: exported } }))).toEqual({ logo: { svg: kept } });
+  });
+
+  it.each(['&#0;', '&#x0;', '&#8;', '&#xB;', '&#31;', '&#xD800;', '&#xFFFE;', '&#1114112;', '&#x110000;'])(
+    'refuses a reference to a character XML does not allow, %s', (reference) => {
+      expect(() => sanitiseSvg(`<svg xmlns="http://www.w3.org/2000/svg"><title>a${reference}b</title></svg>`)).toThrow(/XML does not allow|entity/);
+    });
+
+  it('keeps a reference to a character XML allows', () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"><title>&#9;&#x41;&#65;&#x10FFFF;&amp;</title></svg>';
+    expect(sanitiseSvg(svg)).toBe(svg);
   });
 
   it('refuses with the rules of a look, as a LookRefused', () => {

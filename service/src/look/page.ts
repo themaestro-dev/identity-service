@@ -4,7 +4,8 @@
  * interpolated value is escaped.
  *
  * A page takes a look where there is one (maestro ADR-0088 §3, US-0415): the application's, else the
- * realm's. With a look it also carries the issuer's frame, which no field of a look reaches: the line
+ * realm's. A look's words are painted only inside their own boxes, so none is drawn over the form or the
+ * frame. With a look it also carries the issuer's frame, which no field of a look reaches: the line
  * *Signing in to …*, written from the application's registered name, and a footer naming the realm and
  * its host, both in the system's own colours and type. With neither look there is no frame and nothing is
  * added: the page is what it was before looks, byte for byte (tests/page-snapshots.test.ts).
@@ -92,6 +93,7 @@ function frameCss({ look }: Frame): string {
   .brand { display: flex; align-items: center; gap: .6rem; margin: 0 0 1rem; font-size: 1.1rem; font-weight: 600; }
   .brand img { height: 2.5rem; width: auto; max-width: 10rem; object-fit: contain; }
   .brand, h1, .line, .links { overflow-wrap: anywhere; }
+  .brand, h1, .line, .links a, .client, .realm { overflow: hidden; overflow: clip; }
   h1:has(+ .line) { margin-bottom: .5rem; }
   .line { margin: 0 0 1.5rem; }
   .links { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; margin: 1.25rem 0 0; font-size: .9rem; }

@@ -43,6 +43,18 @@ describe('dump-seed', () => {
     expect(warnings.some((w) => w.includes('telemetry-ingest') && w.includes('confidential'))).toBe(true);
   });
 
+  it("warns that an application's look is left out of the file, and writes none of it", () => {
+    const withLook = applications.map((a) => (a._id === 'demo' ? { ...a, look: { heading: 'Welcome to Demo' } } : a));
+    const seed = buildSeed(withLook, credentials, users, assignments, { includeUsers: false });
+    const left = seed.warnings.filter((w) => w.includes('look'));
+    expect(left).toHaveLength(1);
+    expect(left[0]).toContain("application 'demo'");
+    expect(left[0]).toContain('does NOT hold');
+    expect(left[0]).toContain('/admin/v1/applications/demo/look');
+    expect(toSeedYaml(seed)).not.toContain('Welcome to Demo');
+    expect(buildSeed(applications, credentials, users, assignments, { includeUsers: false }).warnings.some((w) => w.includes('look'))).toBe(false);
+  });
+
   it('emits ${ENV} password placeholders and loads once those env vars are set', () => {
     const seed = buildSeed(applications, credentials, users, assignments, { includeUsers: true });
     const yaml = toSeedYaml(seed);

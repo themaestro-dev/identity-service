@@ -142,8 +142,9 @@ export interface EndConnectionResult {
  * breaks a rule with `400 invalid_look` (`409 name_held` for the name), `error.details.field` naming the
  * field (`heading`, `colors.dark.text`, `links[1].url`, or `look`):
  *
- * - texts are plain (no `<` or `>`, no control characters): `name` at most 60 characters, `heading` 80,
- *   `line` 160, a link's `label` 40;
+ * - texts are plain (no `<` or `>`; no control, invisible or blank characters, zero-width joiners and
+ *   variation selectors included; at most four combining marks in a row): `name` at most 60 characters,
+ *   `heading` 80, `line` 160, a link's `label` 40;
  * - `logo` is one of `svg` (markup: drawing elements and attributes only — no script, style, class, link,
  *   DOCTYPE or reference outside the file) or `png` (base64), at most 16 KB;
  * - `colors`, if given, has both `light` and `dark`, each three hex colours; `text` on `background`, and

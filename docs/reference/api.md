@@ -250,7 +250,7 @@ whether Google is offered, are never the look's.
 
 | Field | What it is | Refused when |
 |---|---|---|
-| `name` | Shown above the form; the application's own name if not set. | Over 60 characters, or another application's name (registered, or its look's), compared without case, spacing, width or invisible joiners: `409 name_held`. |
+| `name` | Shown above the form; the application's own name if not set. | Over 60 characters, or another application's name (its registered name, or its look's): `409 name_held`. Both are compared after Unicode NFKC, without letter case or invisible characters, a run of spaces (the blank Braille pattern included) counting as one. |
 | `logo` | `{ "svg": "<svg …>" }` or `{ "png": "<base64>" }`, kept on the record and inlined as a `data:` image. | Over 16 KB; a PNG that is not one; an SVG that is not sanitised (below). |
 | `colors` | `{ "light": { "accent", "background", "text" }, "dark": { … } }`, both schemes, all six. | Not `#rgb` or `#rrggbb`; `text` on `background`, or the button's text on `accent`, below 4.5 to 1. The button's text is the scheme's `background` or `text`, whichever stands out more on the accent. |
 | `font` | `system`, `sans`, `humanist`, `rounded`, `serif` or `mono`: a stack of fonts a browser already has. | Anything else. |
@@ -258,7 +258,14 @@ whether Google is offered, are never the look's.
 | `line` | A line under it. | Over 160 characters. |
 | `links` | Up to two `{ "label", "url" }` under the form. | Label over 40 characters; not `https`, or with a user in it, or on a host (with port) that none of the application's clients names as a redirect address. |
 
-Every text is plain: trimmed, not empty, no `<` or `>`, no control characters or text-direction marks. The whole
+Every text (`name`, `heading`, `line`, a link's `label`) is plain and trimmed. It is refused when it holds `<` or
+`>`; a control character or line break; a text-direction mark; a character that shows nothing (Unicode's
+`Default_Ignorable_Code_Point`, which takes in zero-width spaces and joiners, variation selectors, Hangul fillers
+and tags; the blank Braille pattern U+2800; U+13441, U+13442, U+1D159 and U+FFF9–U+FFFB; a private-use or
+unassigned code point); more than four combining marks in a row; or no letter, number, punctuation mark or symbol
+at all. So an emoji written with a variation selector or a zero-width joiner is refused, and so is a word that
+needs a zero-width joiner or non-joiner, as Persian and some Indic writing do. On the page each of these texts is
+painted only inside its own box. The whole
 look, as kept, is at most 24 KB. The set-password page takes the name, logo, colours, font and links; its
 headings stay the issuer's, since `heading` and `line` are words about signing in.
 
@@ -266,7 +273,8 @@ headings stay the issuer's, since `heading` and `line` are words about signing i
 elements (`g`, `defs`, `title`, `desc`, `path`, `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`,
 `text`, `tspan`, `linearGradient`, `radialGradient`, `stop`, `clipPath`, `mask`) and their geometry and paint
 attributes; `url(#id)` references inside the file only. No script, event handler, `style`, `class`, link, image,
-`use`, animation, DOCTYPE, CDATA or processing instruction. It is kept as the service reads it: comments and the
+`use`, animation, DOCTYPE, CDATA or processing instruction, and no character reference to a character XML does
+not allow. It is kept as the service reads it: comments and the
 XML declaration are dropped. Export a logo as a *plain* SVG with presentation attributes.
 
 **A write is refused** `400 invalid_look` (`409 name_held`), naming the field, and nothing is saved:

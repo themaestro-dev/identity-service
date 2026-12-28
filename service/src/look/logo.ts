@@ -88,9 +88,18 @@ function checkAttribute(element: string, name: string, value: string): void {
   if (/javascript:|data:|@/i.test(value)) throw new LogoRefused(`the attribute ${name} may not hold an address`);
 }
 
+/** The characters an XML document may hold: a numeric reference to any other makes it not XML. */
+const isXmlCharacter = (code: number): boolean =>
+  code === 0x9 || code === 0xa || code === 0xd || (code >= 0x20 && code <= 0xd7ff)
+  || (code >= 0xe000 && code <= 0xfffd) || (code >= 0x10000 && code <= 0x10ffff);
+
 function checkText(text: string): string {
   for (let at = text.indexOf('&'); at !== -1; at = text.indexOf('&', at + 1)) {
-    if (!ENTITY.test(text.slice(at))) throw new LogoRefused('an entity other than the predefined ones is not allowed');
+    const entity = ENTITY.exec(text.slice(at, at + 12))?.[0];
+    if (!entity) throw new LogoRefused('an entity other than the predefined ones is not allowed');
+    if (entity[1] !== '#') continue;
+    const code = entity[2] === 'x' ? parseInt(entity.slice(3, -1), 16) : parseInt(entity.slice(2, -1), 10);
+    if (!isXmlCharacter(code)) throw new LogoRefused(`it refers to a character XML does not allow (${entity})`);
   }
   return text.replace(/>/g, '&gt;');
 }

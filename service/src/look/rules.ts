@@ -76,8 +76,27 @@ function object(value: unknown, field: string, allowed: readonly string[]): Fiel
 
 const absent = (value: unknown): boolean => value === undefined || value === null;
 
-/** Control characters, line separators, and the marks that reorder or hide text on a screen. */
-const UNPRINTABLE = /[\p{Cc}\u2028\u2029\u200B\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/u;
+const CONTROL = /[\p{Cc}\u2028\u2029]/u;
+/** The marks that reorder text on a screen. */
+const DIRECTION = /\p{Bidi_Control}/u;
+/**
+ * What shows nothing, so that a text could be empty to the eye or read as another: the code points Unicode
+ * says to ignore when a font has no glyph for them (zero-width spaces and joiners, variation selectors,
+ * Hangul fillers, tags), the blanks that are not among them (Braille U+2800, the Egyptian blanks, the null
+ * notehead, the annotation marks), and private-use, unassigned and lone surrogate code points, which show
+ * whatever a font makes of them.
+ */
+const INVISIBLE = /[\p{Default_Ignorable_Code_Point}\p{Co}\p{Cn}\p{Cs}\u2800\uFFF9-\uFFFB\u{13441}\u{13442}\u{1D159}]/u;
+/**
+ * The most combining marks in a row: what Vietnamese, Arabic, Hebrew with its cantillation, Devanagari
+ * and Thai write stays at or under it, and a taller stack draws over what is around it.
+ */
+export const MARKS_MAX = 4;
+const STACKED = new RegExp(`\\p{M}{${MARKS_MAX + 1}}`, 'u');
+/** A letter, a number, a punctuation mark or a symbol. */
+const VISIBLE = /[\p{L}\p{N}\p{P}\p{S}]/u;
+
+const codePoint = (character: string): string => `U+${character.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}`;
 
 /** A line of plain text, trimmed, at most `limit` characters (code points). */
 function text(value: unknown, field: string, limit: number): string {
@@ -85,8 +104,13 @@ function text(value: unknown, field: string, limit: number): string {
   const trimmed = value.trim();
   if (!trimmed) throw new LookRefused(field, 'must not be empty; leave it out instead');
   if (/[<>]/.test(trimmed)) throw new LookRefused(field, 'is plain text: it may not hold markup (< or >)');
-  if (UNPRINTABLE.test(trimmed)) throw new LookRefused(field, 'may not hold control characters or text-direction marks');
+  if (CONTROL.test(trimmed)) throw new LookRefused(field, 'may not hold control characters or line breaks');
+  if (DIRECTION.test(trimmed)) throw new LookRefused(field, 'may not hold text-direction marks');
+  const unseen = INVISIBLE.exec(trimmed)?.[0];
+  if (unseen !== undefined) throw new LookRefused(field, `may not hold a character that shows nothing (${codePoint(unseen)})`);
   if ([...trimmed].length > limit) throw new LookRefused(field, `must be at most ${limit} characters`);
+  if (STACKED.test(trimmed)) throw new LookRefused(field, `may not stack more than ${MARKS_MAX} combining marks on a character`);
+  if (!VISIBLE.test(trimmed)) throw new LookRefused(field, 'must hold at least one visible character');
   return trimmed;
 }
 
@@ -212,9 +236,14 @@ export function assertLinkHosts(look: ApplicationLook, hosts: ReadonlySet<string
   });
 }
 
-/** A name as a person reads it: the same for another letter case, spacing, width or an invisible joiner. */
+/**
+ * A name as a person reads it: the same for another letter case, width, spacing or an invisible character.
+ * A look's own texts are refused one (`text`); a registered name is not held to that, so it is taken out
+ * here too.
+ */
 export const comparableName = (name: string): string =>
-  name.normalize('NFKC').replace(/\p{Cf}/gu, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  name.normalize('NFKC').replace(/\u2800/g, ' ').replace(/[\p{Default_Ignorable_Code_Point}\p{Cf}]/gu, '')
+    .replace(/\s+/g, ' ').trim().toLowerCase();
 
 /** `others` are the names the other applications of the realm hold: registered, and their looks'. */
 export function assertNameFree(look: ApplicationLook, others: readonly string[]): void {
