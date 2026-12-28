@@ -1,0 +1,5 @@
+HTTP 401
+content-type: application/json; charset=utf-8
+www-authenticate: Basic realm="oauth"
+
+{"error":"invalid_client","error_description":"Client not found"}
