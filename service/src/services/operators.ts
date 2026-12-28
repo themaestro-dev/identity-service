@@ -6,7 +6,8 @@
  * `roles` carry one of `ADMIN_OPERATOR_ROLES` and, where `ADMIN_OPERATOR_CLIENTS` names clients, it was
  * issued to one of those. A token's roles come from the person's active assignment to its client's
  * application, so an operator is a person who is not disabled, holds such a role on the application of such
- * a client, and has a way to sign in to it. Unnamed, any client of the application will do.
+ * a client, and has a way to sign in to it. Unnamed, any client will do that signs a person in and whose
+ * token this service accepts: never a resource-bound one, named or not (core/own-token.ts).
  *
  * A lockout for failed sign-ins ends by itself and counts against nobody.
  */
@@ -27,19 +28,27 @@ function goesToGoogle(clientId: string): boolean {
 
 /** Whether the person has what this client's sign-in asks for. */
 function canSignIn(user: UserDocument, client: SignInClient): boolean {
-  // A resource-bound client has no password grant, whatever its grant types say.
-  if (client.grantTypes.includes('password') && !client.resources?.length && user.passwordHash) return true;
+  if (client.grantTypes.includes('password') && user.passwordHash) return true;
   if (!client.grantTypes.includes('authorization_code')) return false;
   if (goesToGoogle(client._id)) return (user.identities ?? []).length > 0;
   return CONFIG.auth.localIdpEnabled && Boolean(user.passwordHash);
 }
 
-/** The clients whose tokens can carry an operator's authority: those named, else every client. */
+/**
+ * Whether a person's token from this client could carry an operator's authority. A resource-bound client's
+ * token is refused by every route of this service, and a client with neither grant issues none to a person.
+ */
+function carriesAPerson(client: SignInClient): boolean {
+  return !client.resources?.length && client.grantTypes.some((grant) => grant === 'password' || grant === 'authorization_code');
+}
+
+/** The clients whose tokens can carry an operator's authority: of those named, else of all. */
 async function operatorClients(store: Store): Promise<SignInClient[]> {
   const named = CONFIG.admin.operatorClients;
-  if (named.length === 0) return store.clients.list();
-  const found = await Promise.all(named.map((id) => store.clients.get(id)));
-  return found.filter((client) => client !== null);
+  const found = named.length === 0
+    ? await store.clients.list()
+    : await Promise.all(named.map((id) => store.clients.get(id)));
+  return found.filter((client) => client !== null).filter(carriesAPerson);
 }
 
 export async function operatorStanding(store: Store) {

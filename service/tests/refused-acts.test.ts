@@ -297,11 +297,78 @@ describe('AC-3 · the last person who can operate the realm stays', () => {
     expect((await db.store.outbox.list()).map((e) => e.type)).toEqual(['SeatOccupancyChanged', 'SeatOccupancyChanged', 'PrincipalSuspended']);
   });
 
+  /** More seats than one transaction holds, over three applications. */
+  async function giveManySeats(userId: string) {
+    const keys = Array.from({ length: 40 }, (_, i) => `seat-${i}`);
+    for (const id of ['wide-1', 'wide-2', 'wide-3']) {
+      await fixtures.application(db.store, { _id: id, name: id, roles: keys.map((key) => ({ key })) });
+      await fixtures.assignment(db.store, { userId, applicationId: id, roles: keys });
+    }
+  }
+
+  it('deletes a person with more seats than one transaction holds, every seat recorded', async () => {
+    await person('ben', null);
+    await giveManySeats('ben');
+    expect(await remove(machine, BEN)).toMatchObject({ refused: false });
+    expect(await db.store.users.get('ben')).toBeNull();
+    expect(await db.store.assignments.listByUser('ben')).toEqual([]);
+    const events = await db.store.outbox.list();
+    expect(events.filter((e) => e.type === 'SeatOccupancyChanged')).toHaveLength(120);
+    expect(events.filter((e) => e.type === 'PrincipalSuspended')).toHaveLength(1);
+  });
+
+  it('refuses the last operator with that many seats before any of them is revoked', async () => {
+    await giveManySeats('ada');
+    const before = await state();
+    expect((await remove(machine, ADA)).code).toBe('last_operator');
+    expect(await state()).toEqual(before);
+  });
+
   it('disables and deletes a person who is no operator, as before', async () => {
     await person('ben', ['member']);
     expect(await disable(machine, BEN)).toMatchObject({ refused: false });
     expect(await http(machine, 'POST', '/users/status', { email: BEN, status: 'active' })).toMatchObject({ refused: false });
     expect(await remove(machine, BEN)).toMatchObject({ refused: false });
+  });
+});
+
+describe('AC-3 · only a client whose token the plane accepts makes an operator', () => {
+  // Nobody named, so every client is looked at; Ben's role is on an application whose one client cannot
+  // carry an operator: a connector's, bound to its resource, or a machine's.
+  const connector = { grantTypes: ['authorization_code'], resources: ['https://api.example.test/connector'] };
+  const boundWithPassword = { grantTypes: ['password', 'authorization_code'], resources: ['https://api.example.test/connector'] };
+  const machineOnly = { grantTypes: ['client_credentials'] };
+
+  async function benBehind(client: { grantTypes: string[]; resources?: string[] }) {
+    await fixtures.application(db.store, { _id: 'app-tool', name: 'Tool', audience: 'tool', roles: [{ key: 'platform_admin' }] });
+    await fixtures.client(db.store, { _id: 'tool-client', applicationId: 'app-tool', ...client });
+    await person('ben', null);
+    await fixtures.assignment(db.store, { userId: 'ben', applicationId: 'app-tool', roles: ['platform_admin'] });
+    CONFIG.admin.operatorClients.length = 0;
+  }
+
+  it.each([['resource-bound', connector], ['resource-bound, password grant named', boundWithPassword], ['machine-only', machineOnly]])(
+    'does not count them as another operator: %s', async (_kind, client) => {
+      await benBehind(client);
+      const before = await state();
+      expect((await disable(machine, ADA)).code).toBe('last_operator');
+      expect((await remove(machine, ADA)).code).toBe('last_operator');
+      expect(await state()).toEqual(before);
+    });
+
+  it.each([['resource-bound', connector], ['machine-only', machineOnly]])(
+    'does not keep them as the last operator: %s', async (_kind, client) => {
+      await benBehind(client);
+      // Nobody can operate the realm, so taking Ben from it loses nothing.
+      await db.store.users.update('ada', { status: 'disabled' });
+      expect(await disable(machine, BEN)).toMatchObject({ refused: false });
+      expect(await remove(machine, BEN)).toMatchObject({ refused: false });
+    });
+
+  it('nor when such a client is named', async () => {
+    await benBehind(connector);
+    CONFIG.admin.operatorClients.push(CONSOLE, 'tool-client');
+    expect((await disable(machine, ADA)).code).toBe('last_operator');
   });
 });
 
@@ -358,6 +425,74 @@ describe('AC-3 · two acts at the same moment leave one operator', () => {
     const refused = settled.filter((s) => s.status === 'rejected');
     expect(refused).toHaveLength(1);
     expect((refused[0] as PromiseRejectedResult).reason).toMatchObject({ code: 'last_operator' });
+    expect(await operatorsLeft()).toBe(1);
+  });
+
+  /** Run `meanwhile` once, around the first call of `method` that `when` picks. */
+  function interleave(target: object, method: string, when: (...args: any[]) => boolean, order: 'before' | 'after', meanwhile: () => Promise<unknown>) {
+    const real = ((target as any)[method] as (...args: any[]) => Promise<unknown>).bind(target);
+    let done = false;
+    vi.spyOn(target as any, method as never).mockImplementation((async (...args: any[]) => {
+      const mine = !done && when(...args);
+      if (mine) done = true;
+      if (mine && order === 'before') await meanwhile();
+      const result = await real(...args);
+      if (mine && order === 'after') await meanwhile();
+      return result;
+    }) as never);
+  }
+
+  /** Ada operates from two applications, the console and a second one, both named; Ben from the console. */
+  async function adaOperatesFromTwo() {
+    await fixtures.client(db.store, { _id: 'second-console', applicationId: 'app-product', grantTypes: ['password'] });
+    await fixtures.assignment(db.store, { userId: 'ada', applicationId: 'app-product', roles: ['platform_admin'] });
+    CONFIG.admin.operatorClients.push('second-console');
+    await person('ben', ['platform_admin']);
+  }
+
+  it('deletes an operator of two applications whole: nothing is left to refuse halfway', async () => {
+    await adaOperatesFromTwo();
+    const ctx = await actContextFor(db.store, machine.principal);
+    let meanwhile: unknown;
+    interleave(db.store, 'commit', () => true, 'after', async () => {
+      meanwhile = await admin().setUserStatus(BEN, 'disabled', ctx).catch((err) => err);
+    });
+
+    await admin().deleteUser(ADA, ctx);
+
+    expect(meanwhile).toMatchObject({ code: 'last_operator' });
+    expect(await db.store.users.get('ada')).toBeNull();
+    expect(await db.store.assignments.listByUser('ada')).toEqual([]);
+    expect(await operatorsLeft()).toBe(1);
+  });
+
+  it('refuses that deletion with nothing changed when the other operator goes first', async () => {
+    await adaOperatesFromTwo();
+    const ctx = await actContextFor(db.store, machine.principal);
+    interleave(db.store.counters, 'read', (name) => name === OUTBOX_COUNTER, 'before', () => admin().setUserStatus(BEN, 'disabled', ctx));
+
+    await expect(admin().deleteUser(ADA, ctx)).rejects.toMatchObject({ code: 'last_operator' });
+
+    expect((await db.store.assignments.listByUser('ada')).map((a) => a.applicationId).sort()).toEqual(['app-console', 'app-product']);
+    expect((await db.store.outbox.list()).map((e) => e.type)).toEqual(['PrincipalSuspended']); // Ben's alone
+  });
+
+  it.each<[string, (ctx: ActContext) => Promise<unknown>]>([
+    ['delete', (ctx) => admin().deleteUser(CY, ctx)],
+    ['disable', (ctx) => admin().setUserStatus(CY, 'disabled', ctx)]
+  ])('refuses to %s a person who was given the role, and left alone with it, while the act was under way', async (_act, act) => {
+    await person('ben', ['platform_admin']);
+    await person('cy', ['member']);
+    const ctx = await actContextFor(db.store, machine.principal);
+    interleave(db.store.counters, 'read', (name) => name === OUTBOX_COUNTER, 'before', async () => {
+      await admin().updateAssignment(CY, 'app-console', { roles: ['platform_admin'] }, ctx);
+      await admin().setUserStatus(ADA, 'disabled', ctx);
+      await admin().setUserStatus(BEN, 'disabled', ctx);
+    });
+
+    await expect(act(ctx)).rejects.toMatchObject({ code: 'last_operator' });
+
+    expect((await db.store.users.get('cy'))!.status).toBe('active');
     expect(await operatorsLeft()).toBe(1);
   });
 

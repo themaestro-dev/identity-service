@@ -767,16 +767,29 @@ A person counts when all of these hold:
 
 - their account is not `disabled` (a lockout for failed sign-ins ends by itself and is not counted against them);
 - they have an **active** assignment with a role in `ADMIN_OPERATOR_ROLES`, on the application of a client
-  named in `ADMIN_OPERATOR_CLIENTS` (unnamed, on any application that has a client);
+  whose token can carry an operator: one named in `ADMIN_OPERATOR_CLIENTS` (any client when none is named)
+  that has the `password` or `authorization_code` grant and is **not resource-bound**, since the plane refuses
+  a resource-bound client's token;
 - they can sign in to such a client: a password for the `password` grant or the service's own sign-in form, a
   linked Google identity where that client's sign-in goes to Google.
 
 Of two acts made at the same moment, such as two operators disabling each other, one is carried out and the
-other is refused: each advances one counter in its own transaction. What these refusals do **not** cover:
-taking the operator role or the assignment away (`/assignments/update`, `/assignments/revoke`), removing or
-changing the operator's client, a change of `ADMIN_OPERATOR_CLIENTS`, and the operator CLIs that write the
-table directly (the seed, `manage-users`). A role granted in the very moment it is dropped from its catalogue
-can also slip through; saving the catalogue with it again puts that right.
+other is refused: every disable and every deletion reads and advances one counter in its own transaction. A
+deletion is one transaction, so a refused one has removed nothing. The exception is a person with more than 80
+assignments and roles together, more than one transaction holds: the surplus is revoked ahead of it, behind
+the same check, so only an operator lost while that runs could leave such a deletion half done.
+
+What these refusals do **not** cover:
+
+- taking the operator role or the assignment away (`/assignments/update`, `/assignments/revoke`);
+- unlinking the Google identity the last operator signs in with (`/users/unlink-identity`);
+- removing or changing the operator's client, or changing `ADMIN_OPERATOR_CLIENTS`;
+- the operator CLIs that write the table directly (the seed, `manage-users`);
+- the **stdio** MCP server judges by its own environment, not the service's: started without the service's
+  `ADMIN_OPERATOR_CLIENTS`, `ADMIN_OPERATOR_ROLES`, `GOOGLE_*` or `AUTH_LOCAL_IDP_ENABLED`, it can decide
+  differently. Give it the same;
+- a role granted in the very moment it is dropped from its catalogue can slip through; saving the catalogue
+  with it again puts that right.
 
 #### Ending a person's sessions
 

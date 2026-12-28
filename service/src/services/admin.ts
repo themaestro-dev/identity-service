@@ -233,12 +233,14 @@ export function createAdminService(deps: AdminServiceDependencies) {
   }
 
   /**
-   * Inside the act's transaction, before this person stops counting as an operator: refuse if nobody else
-   * could operate the realm, else advance the guard. The guard is read before the realm is, so of two such
-   * acts that read the same realm one fails its condition, is run again from its reads and is refused.
+   * Inside the transaction of an act that disables or deletes this person: refuse it if they can operate the
+   * realm and nobody else could. Every such act advances the guard, whoever it is about, and reads it before
+   * it reads the realm: of two that read the same realm one fails its condition, is run again from its reads
+   * and decides on what is then true. A person given the role after the read is caught the same way.
    */
   async function keepAnOperator(tx: Transaction, userId: string): Promise<void> {
     const seen = await store.counters.read(OPERATOR_GUARD);
+    store.counters.advance(tx, OPERATOR_GUARD, seen, 1);
     const standing = await operatorStanding(store);
     if (!(await store.assignments.listByUser(userId)).some(standing.confers)) return;
     const user = await store.users.get(userId);
@@ -249,7 +251,6 @@ export function createAdminService(deps: AdminServiceDependencies) {
         409, 'last_operator'
       );
     }
-    store.counters.advance(tx, OPERATOR_GUARD, seen, 1);
   }
 
   /** A role somebody holds stays in its catalogue; a suspended assignment holds its roles too. */
@@ -269,6 +270,15 @@ export function createAdminService(deps: AdminServiceDependencies) {
     });
     if (held.length === 0) return;
     throw new AdminServiceError(`The catalogue was not saved: role ${held.join('; role ')}. Take the role from each of them before removing it.`, 409, 'role_held');
+  }
+
+  /** The assignments and seats a deletion carries in its one transaction; its other writes fit beside them. */
+  const DELETION_CARRIES = 80;
+
+  /** The assignments too many for that transaction, to be revoked ahead of it: none, for all but a very wide person. */
+  function beyondOneDeletion(assignments: AssignmentDocument[]): AssignmentDocument[] {
+    let carried = 0;
+    return assignments.filter((a) => (carried += 1 + effectiveRoles(a).length) > DELETION_CARRIES);
   }
 
   /**
@@ -637,7 +647,8 @@ export function createAdminService(deps: AdminServiceDependencies) {
 
   /** Delete a local-credential user (and their assignments). 404 if it does not exist. On the record
    *  (ADR-0022) every seat they held is revoked and the principal is suspended for deletion; the registry
-   *  row is retired, never removed, so the archive can still say a human acted. */
+   *  row is retired, never removed, so the archive can still say a human acted. The user, the assignments
+   *  and the events are one transaction, so a refused deletion has changed nothing. */
   async function deleteUser(email: string, ctx?: ActContext): Promise<{ email: string; deleted: true }> {
     const recorder = recorderFor(ctx);
     const normalized = email.trim().toLowerCase();
@@ -645,17 +656,18 @@ export function createAdminService(deps: AdminServiceDependencies) {
     if (!user) throw new AdminServiceError('User not found', 404, 'user_not_found');
     refuseOwnUser(user, 'delete', ctx);
     const principal = recorder ? await ensureUserPrincipal(store, user) : null;
-    // The assignments that make them an operator go first, each behind the guard: a refusal then has
-    // changed nothing, and a second act made at the same moment no longer counts this person.
-    const standing = await operatorStanding(store);
-    const held = await store.assignments.listByUser(user._id);
     const causation = await revokeAssignments(
-      [...held.filter(standing.confers), ...held.filter((a) => !standing.confers(a))],
+      beyondOneDeletion(await store.assignments.listByUser(user._id)),
       recorder,
-      async (tx, a) => { if (standing.confers(a)) await keepAnOperator(tx, user._id); }
+      (tx) => keepAnOperator(tx, user._id)
     );
     await transact(async (tx) => {
+      await keepAnOperator(tx, user._id);
       const acts: Act[] = [];
+      for (const a of await store.assignments.listByUser(user._id)) {
+        store.assignments.delete(tx, a.userId, a.applicationId);
+        if (principal) acts.push(...seatChanges(principal.id, a.applicationId, effectiveRoles(a), []));
+      }
       if (recorder && principal) {
         acts.push({ type: 'PrincipalSuspended', subject: principal.id, body: { reason: 'deleted' } });
         setPrincipalStatus(store, tx, principal.id, 'retired', nowFn());
