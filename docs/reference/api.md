@@ -716,16 +716,27 @@ realm's rules (`AUTH_PASSWORD_MIN_LENGTH`); the old one no longer signs them in;
 
 `DELETE /v1/me/identities/google/{id}` unlinks the identity, as `/users/unlink-identity` does, and answers
 the ways left (the shape of the `GET`). Another way of signing in must remain: a second identity, or a
-password where `AUTH_LOCAL_IDP_ENABLED` is not `false`. A refresh of a sign-in made with that identity is then
-refused (`invalid_grant`), and where that sign-in's `sub` is Google's, its access token stops naming anybody
-on `/v1/me`. A later Google sign-in with a **verified address that is the account's own** links the identity
-again ([ADR-0012](../design/decisions/0012-federated-identity-and-account-linking.md)); one under another
-address does not find the account.
+password where `AUTH_LOCAL_IDP_ENABLED` is not `false`.
+
+**Every sign-in made with that identity ends with it**, on every client (a connector's too), whether the
+application's `sub` is Google's or the account id; the one the call came from, if it was made with it. Its
+refresh token is refused (`invalid_grant`) for good: linking the identity again does not bring it back. An
+access token already issued is not recalled and lasts until it expires, though one whose `sub` is Google's
+stops naming anybody on `/v1/me`. Sign-ins made with a password or another identity keep running. As
+for `revoke_sessions`, one made in the last moment may not be found yet. The operator's
+`/users/unlink-identity` ends no sign-in.
+
+A later Google sign-in with a **verified address that is the account's own** links the identity again
+([ADR-0012](../design/decisions/0012-federated-identity-and-account-linking.md)), as a new sign-in; one under
+another address does not find the account.
 
 **Recorded as the person's own.** A change leaves one audit-log entry — `user.password_changed` or
 `user.identity_removed`, `targetType` `user`, `principalSubject` the token's `sub`, `meta.seat` `self` and
 `own: true`, no address and no subject — and, with the record wired, one `PrincipalProfileChanged` (`field`
 `password` or `google_identity`, never a value) in the `self` seat, both in the change's own transaction.
+A removal's entry also holds the count and the clients of the sign-ins it ended (`meta.sessions`,
+`meta.clients`), and there is one `SessionsRevoked` (`scope` `client`) in the `self` seat for each of those
+clients.
 
 SDK: `getSignInWays(token)`, `changePassword(token, { current, next })` and
 `removeGoogleIdentity(token, id)` of `@themaestro-dev/identity-service-sdk`.
@@ -742,6 +753,8 @@ SDK: `getSignInWays(token)`, `changePassword(token, { current, next })` and
 - `409 no_password` (`PUT`) – they hold no password: a set-password link is how a first password is set.
 - `409 only_way` (`DELETE`) – it is their only way of signing in; nothing changes.
 - `409 user_changed` – the account changed while this was being done; read it and try again.
+- `500 sessions_partially_ended` (`DELETE`) – a write failed after some of the identity's sign-ins had ended;
+  it is still linked and what ended is recorded: call again.
 - `429 slow_down` – over a limit above.
 
 ---

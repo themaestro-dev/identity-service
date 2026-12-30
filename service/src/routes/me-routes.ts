@@ -68,12 +68,12 @@ export function createMeRouter(deps: MeRouterDependencies) {
   const users = deps.users ?? createUserService({ store: deps.store, now: deps.now, logger, record: deps.record });
   const accounts = createUserService({ store: deps.store, now: deps.now, logger, record: deps.record });
 
+  const signIns = createSignInsService({ store: deps.store, now: deps.now, logger, record: deps.record });
+
   /**
    * The person the token names. A local login's `sub` is the user's id; a federated login's is the
    * provider's subject, resolved through the user's linked identity — the same person either way.
    */
-  const signIns = createSignInsService({ store: deps.store, now: deps.now, logger, record: deps.record });
-
   async function caller(req: Request): Promise<Caller | Refusal> {
     const token = bearerToken(req.headers.authorization);
     if (!token) return { refused: true, status: 401, error: 'unauthorized', description: 'Bearer token required' };

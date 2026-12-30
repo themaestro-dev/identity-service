@@ -26,6 +26,7 @@ vi.mock('../src/utils/key-store.js', () => ({
 import { CONFIG } from '../src/config.js';
 import type { Store } from '../src/db/index.js';
 import { createOAuthServer } from '../src/oauth/server.js';
+import { createAdminService } from '../src/services/admin.js';
 import type { GoogleIdp } from '../src/oauth/google.js';
 import { createMeRouter } from '../src/routes/me-routes.js';
 import { verifyOwnToken } from '../src/core/own-token.js';
@@ -359,6 +360,48 @@ describe('AC-4: what is refused ends nothing', () => {
     expect(await refreshes(there)).toBe(true);
     // The name is not one of the counted routes.
     expect((await call('GET', '', here.accessToken)).status).toBe(200);
+  });
+});
+
+describe('with the account-subject setting on', () => {
+  beforeEach(async () => {
+    const admin = createAdminService({ store });
+    for (const applicationId of ['app-ops', 'app-lessons']) await admin.setApplicationAccountSubject(applicationId, true);
+  });
+
+  it('reads the ways, lists, ends one and ends every other with a Google sign-in\'s token, whose sub is the account id', async () => {
+    const google = await withGoogle();
+    expect(decodeJwt(google.accessToken).sub).toBe('account-1');
+    const here = await signIn('ops-web');
+    const there = await signIn('lessons-web');
+    const assistant = await connect();
+
+    expect(await (await call('GET', '/sign-in', google.accessToken)).json()).toMatchObject({
+      password: true, identities: [{ provider: 'google', email: 'learner@example.test' }]
+    });
+    expect((await list(google)).map((s) => [s.id, s.current])).toEqual([[google.id, true], [here.id, false], [there.id, false]]);
+    expect((await end(google, there.id)).status).toBe(200);
+    expect(await refreshes(there)).toBe(false);
+    expect(await (await endOthers(google.accessToken)).json()).toMatchObject({ ended: 1 });
+    expect(await refreshes(here)).toBe(false);
+    for (const s of [google, assistant]) expect(await refreshes(s)).toBe(true);
+    expect((await list(google)).map((s) => s.id)).toEqual([google.id]);
+  });
+
+  it('changes the password and removes the identity with a Google sign-in\'s token, which that ends', async () => {
+    const google = await withGoogle();
+    const here = await signIn('ops-web');
+    const changed = await fetch(`${base}/v1/me/password`, {
+      method: 'PUT',
+      headers: { authorization: `Bearer ${google.accessToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ current: PASSWORD, next: 'another-long-password-2' })
+    });
+    expect(changed.status).toBe(204);
+    const [{ id }] = (await (await call('GET', '/sign-in', google.accessToken)).json()).identities;
+    expect((await call('DELETE', `/identities/google/${id}`, google.accessToken)).status).toBe(200);
+    expect(await refreshes(google)).toBe(false);
+    expect(await refreshes(here)).toBe(true);
+    expect((await list(here)).map((s) => s.id)).toEqual([here.id]);
   });
 });
 

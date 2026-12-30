@@ -7,6 +7,7 @@ import type { Logger } from '../utils/logger.js';
 import { ConditionFailed, type Store, type Transaction } from '../db/index.js';
 import { countFailedPassword } from './lockout.js';
 import { ownActEntry } from './own-act.js';
+import { activeSessionsOf, endSessionsInBatches, SessionsCutShort, signedInWith } from './person-sessions.js';
 import { createRecorder, ensureUserPrincipal, mintPrincipalId, principalRow, realmOf, selfContext, withRecordTransaction, type Act, type ActContext, type RecordConfig } from '../record/index.js';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/;
@@ -317,44 +318,70 @@ export function createUserService(deps: UserServiceDependencies) {
   /**
    * The person removes a Google identity linked to them, as the admin plane's unlink does, while another
    * way of signing in remains: a second identity, or a password where the deployment takes passwords.
-   * Answers the ways that are left.
+   * Every sign-in made with it ends with it, on every client, so that linking it again brings none back.
+   * That is recorded as ending sign-ins is: the count and the clients on the audit entry, and with the
+   * record wired one `SessionsRevoked` for each client. Answers the ways that are left.
+   *
+   * The removal is written in the transaction of the last batch of sessions, so up to a batch of them it
+   * is all or nothing; a write that fails after an earlier batch leaves the identity linked, to try again.
    */
   async function removeIdentity(ctx: ActContext | undefined, userId: string, identityId: string, subject: string): Promise<SignInWays> {
-    const at = nowFn();
-    const record = deps.record;
-    let act = ctx;
-    if (record && !act) {
-      const user = await store.users.get(userId);
-      if (user) act = selfContext(await ensureUserPrincipal(store, user));
+    const user = await store.users.get(userId);
+    const identity = user?.identities.find((i) => identityIdOf(user._id, i) === identityId);
+    if (!user || user.status === 'disabled' || !identity) {
+      throw new UserServiceError('No linked identity of yours has this id', 404, 'not_found');
     }
+    const remaining = user.identities.filter((i) => i !== identity);
+    if (remaining.length === 0 && !(user.passwordHash && CONFIG.auth.localIdpEnabled)) {
+      throw new UserServiceError('This is your only way of signing in, so it cannot be removed', 409, 'only_way');
+    }
+    const record = deps.record;
+    const act = ctx ?? (record ? selfContext(await ensureUserPrincipal(store, user)) : undefined);
+    const at = nowFn();
+    const theirs = signedInWith(await activeSessionsOf(store, user, at, CONFIG.oauth.refreshTokenTtlSec), identity.subject);
+
+    // With `cutShortOf`, only what ended is written: the identity is still linked.
+    const write = async (tx: Transaction, ended: number, cutShortOf?: number) => {
+      const whole = cutShortOf === undefined;
+      const perClient = new Map<string, number>();
+      for (const { clientId } of theirs.slice(0, ended)) if (clientId) perClient.set(clientId, (perClient.get(clientId) ?? 0) + 1);
+      if (whole) store.users.removeIdentityIn(tx, user, identity, at, { passwordRemains: remaining.length === 0 });
+      store.audit.put(tx, ownActEntry({
+        at, action: whole ? 'user.identity_removed' : 'sign_in.end', method: 'DELETE',
+        path: `/v1/me/identities/${identity.provider}/${identityId}`, userId: user._id, subject, principal: act?.actor.principal,
+        meta: {
+          provider: identity.provider, identity: identityId, sessions: ended, clients: [...perClient.keys()],
+          ...(whole ? {} : { cutShort: true, of: cutShortOf })
+        }
+      }));
+      if (!record || !act) return;
+      const principal = act.actor.principal;
+      const acts: Act[] = [...perClient].map(([client, sessions]) => ({ type: 'SessionsRevoked', subject: principal, body: { scope: 'client', client, sessions } }));
+      if (whole) acts.push({ type: 'PrincipalProfileChanged', subject: principal, body: { field: 'google_identity' } });
+      const recorder = createRecorder({ store, config: record, ...act, logger: deps.logger, now: () => at.toISOString() });
+      await recorder.emit(tx, acts);
+    };
+
+    const transact = <T>(fn: (tx: Transaction) => Promise<T>): Promise<T> => withRecordTransaction(store, fn, deps.logger);
     try {
-      const left = await withRecordTransaction(store, async (tx: Transaction) => {
-        const user = await store.users.get(userId);
-        const identity = user?.identities.find((i) => identityIdOf(user._id, i) === identityId);
-        if (!user || user.status === 'disabled' || !identity) {
-          throw new UserServiceError('No linked identity of yours has this id', 404, 'not_found');
-        }
-        const remaining = user.identities.filter((i) => i !== identity);
-        if (remaining.length === 0 && !(user.passwordHash && CONFIG.auth.localIdpEnabled)) {
-          throw new UserServiceError('This is your only way of signing in, so it cannot be removed', 409, 'only_way');
-        }
-        store.users.removeIdentityIn(tx, user, identity, at, { passwordRemains: remaining.length === 0 });
-        store.audit.put(tx, ownActEntry({
-          at, action: 'user.identity_removed', method: 'DELETE', path: `/v1/me/identities/${identity.provider}/${identityId}`,
-          userId: user._id, subject, principal: act?.actor.principal, meta: { provider: identity.provider, identity: identityId }
-        }));
-        if (record && act) {
-          const recorder = createRecorder({ store, config: record, ...act, logger: deps.logger, now: () => at.toISOString() });
-          await recorder.emit(tx, [{ type: 'PrincipalProfileChanged', subject: act.actor.principal, body: { field: 'google_identity' } }]);
-        }
-        return { ...user, identities: remaining };
-      }, deps.logger);
-      deps.logger?.info?.({ userId }, 'a person removed a linked identity of their own');
-      return signInWaysOf(left);
+      if (theirs.length === 0) await transact((tx) => write(tx, 0));
+      else {
+        await endSessionsInBatches({
+          store, transact, logger: deps.logger, act: 'remove_identity', sessions: theirs.map((t) => t.session), at, record: write, context: { userId: user._id }
+        });
+      }
     } catch (err) {
+      if (err instanceof SessionsCutShort) {
+        throw new UserServiceError(
+          `Ended ${err.ended} of ${err.of} sign-ins made with this identity before a write failed; it is still linked. Call again.`,
+          500, 'sessions_partially_ended'
+        );
+      }
       if (err instanceof ConditionFailed) throw changedSince();
       throw err;
     }
+    deps.logger?.info?.({ userId, sessions: theirs.length }, 'a person removed a linked identity of their own');
+    return signInWaysOf({ ...user, identities: remaining });
   }
 
   return { registerUser, setName, changePassword, removeIdentity };

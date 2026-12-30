@@ -13,6 +13,8 @@ export interface PersonSession {
   clientId: string | null;
   /** When the latest refresh token of it was issued inside the window; absent where there is none. */
   lastIssuedAt?: Date;
+  /** The Google subject its chain notes it was signed in with, where the session's own subject is not that. */
+  identity?: string;
 }
 
 /**
@@ -40,13 +42,22 @@ export async function activeSessionsOf(
     const known = found.get(row.sessionId);
     if (known) {
       known.lastIssuedAt = row.lastIssuedAt;
+      known.identity = row.identity;
       continue;
     }
     const session = await store.sessions.get(row.sessionId);
-    if (session) found.set(session._id, { session, clientId: session.clientId ?? row.clientId, lastIssuedAt: row.lastIssuedAt });
+    if (session) found.set(session._id, { session, clientId: session.clientId ?? row.clientId, lastIssuedAt: row.lastIssuedAt, identity: row.identity });
   }
   return [...found.values()].filter(({ session }) => session.status === 'active' && session.expiresAt.getTime() > at.getTime());
 }
+
+/**
+ * The sessions signed in with one linked Google identity: those whose own subject is it, and those whose
+ * chain notes it (an application that asks for the account id as subject). Asked while it is still linked,
+ * since an unlinked subject is no longer one of the person's.
+ */
+export const signedInWith = (sessions: PersonSession[], subject: string): PersonSession[] =>
+  sessions.filter((s) => s.session.contactId === subject || s.identity === subject);
 
 /** A batch failed after earlier ones ended their sessions: how many had ended, of how many. */
 export class SessionsCutShort extends Error {

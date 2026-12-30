@@ -9,7 +9,7 @@ import { createHash, generateKeyPairSync, createPublicKey, createPrivateKey } fr
 import type { AddressInfo } from 'net';
 import type { Server } from 'http';
 import express from 'express';
-import { SignJWT } from 'jose';
+import { SignJWT, decodeJwt } from 'jose';
 
 const { privateKey: privatePem, publicKey: publicPem } = generateKeyPairSync('rsa', {
   modulusLength: 2048,
@@ -41,6 +41,7 @@ const NEXT = 'another-long-password-2';
 const VERIFIER = 'test-code-verifier-0123456789-abcdefghijklmnop';
 const CHALLENGE = createHash('sha256').update(VERIFIER).digest('base64url');
 const REDIRECT = 'https://app.example.test/callback';
+const RESOURCE = 'https://api.example.test/mcp';
 const RECORD: RecordConfig = { workspaceId: 'ws-identity-test', consequenceClass: 'c1' };
 
 /** The Google person the stub asserts; a test changes it before a sign-in. */
@@ -82,14 +83,15 @@ beforeEach(async () => {
   db = await testStore(RECORD.workspaceId);
   store = db.store;
   saved = { google: { ...CONFIG.google }, localIdp: CONFIG.auth.localIdpEnabled };
-  Object.assign(config.google, { federatedClients: ['app-google'] });
+  Object.assign(config.google, { federatedClients: ['app-google', 'app-connector'] });
   google = { email: 'learner@example.test', sub: 'google-subject-0001', emailVerified: true };
   oauth = createOAuthServer({ store, googleIdp, record: RECORD, logger: { info: () => {}, warn: () => {}, error: () => {} } as any });
   for (const id of ['app', 'other']) {
-    await fixtures.application(store, { _id: id, name: id, audience: `${id}-ws` });
+    await fixtures.application(store, { _id: id, name: id, audience: `${id}-ws`, ...(id === 'app' ? { resources: [RESOURCE] } : {}) });
     await fixtures.client(store, { _id: `${id}-web`, applicationId: id, redirectUris: [REDIRECT], grantTypes: ['authorization_code', 'password'] });
   }
   await fixtures.client(store, { _id: 'app-google', applicationId: 'app', redirectUris: [REDIRECT], grantTypes: ['authorization_code'] });
+  await fixtures.client(store, { _id: 'app-connector', applicationId: 'app', redirectUris: [REDIRECT], grantTypes: ['authorization_code'], resources: [RESOURCE] });
   await serve();
 });
 
@@ -104,12 +106,12 @@ afterEach(async () => {
 const withPassword = (password = PASSWORD, email = 'learner@example.test', clientId = 'app-web') =>
   oauth.issuePasswordToken({ clientId, username: email, password });
 
-async function withGoogle() {
-  const started = await oauth.startAuthorization({ clientId: 'app-google', redirectUri: REDIRECT, codeChallenge: CHALLENGE });
+async function withGoogle(clientId = 'app-google', resource?: string) {
+  const started = await oauth.startAuthorization({ clientId, redirectUri: REDIRECT, codeChallenge: CHALLENGE, resource });
   if (started.mode !== 'redirect') throw new Error('expected the Google leg');
   const back = await oauth.handleGoogleCallback({ code: 'g', state: new URL(started.redirectTo).searchParams.get('state')! });
   return oauth.issueAuthorizationCodeToken({
-    code: new URL(back.redirectTo).searchParams.get('code') as string, codeVerifier: VERIFIER, clientId: 'app-google', redirectUri: REDIRECT
+    code: new URL(back.redirectTo).searchParams.get('code') as string, codeVerifier: VERIFIER, clientId, redirectUri: REDIRECT, resource
   });
 }
 
@@ -299,7 +301,7 @@ describe('AC-4: a person removes a linked Google identity', () => {
     const after = await user();
     expect(await audit()).toEqual([expect.objectContaining({
       action: 'user.identity_removed', method: 'DELETE', path: `/v1/me/identities/google/${id}`, targetId: 'account-1',
-      meta: { seat: 'self', own: true, provider: 'google', identity: id, person: after.principalId, principal: after.principalId }
+      meta: { seat: 'self', own: true, provider: 'google', identity: id, sessions: 0, clients: [], person: after.principalId, principal: after.principalId }
     })]);
     expect(await changes()).toEqual([expect.objectContaining({ subject_id: after.principalId, seat: 'self', body: { field: 'google_identity' } })]);
     expect(JSON.stringify([await audit(), await changes()])).not.toMatch(/google-subject|@/);
@@ -356,6 +358,88 @@ describe('AC-4: a person removes a linked Google identity', () => {
     await remove(viaPassword.accessToken, (await ways(viaPassword.accessToken)).identities[0].id);
     await expect(oauth.refreshUserToken({ clientId: 'app-google', refreshToken: viaGoogle.refreshToken })).rejects.toMatchObject({ error: 'invalid_grant' });
     await expect(refresh('app-web', viaPassword)).resolves.toBeDefined();
+  });
+
+  const settings = [
+    ['the application\'s sub is Google\'s', 'off'],
+    ['the application asks for the account id', 'on'],
+    ['the sign-in began before the application asked', 'switched']
+  ] as const;
+
+  it.each(settings)('ends every sign-in made with it, so that linking it again brings none back (%s)', async (_name, setting) => {
+    await account('account-1', 'learner@example.test', { identities: [TWO[0]] });
+    const admin = createAdminService({ store });
+    if (setting === 'on') await admin.setApplicationAccountSubject('app', true);
+    const here = await withPassword();
+    const elsewhere = await withPassword(PASSWORD, 'learner@example.test', 'other-web');
+    const lost = await withGoogle();
+    const assistant = await withGoogle('app-connector', RESOURCE);
+    if (setting === 'switched') {
+      await admin.setApplicationAccountSubject('app', true);
+      Object.assign(lost, await oauth.refreshUserToken({ clientId: 'app-google', refreshToken: lost.refreshToken }));
+    }
+    const signIns = async (token: string) => (await (await call('GET', '/sign-ins', token)).json()).sign_ins as Array<{ id: string }>;
+    const lostId = decodeJwt(lost.accessToken).sid;
+    expect((await signIns(here.accessToken)).map((s) => s.id)).toContain(lostId);
+
+    expect((await remove(here.accessToken, (await ways(here.accessToken)).identities[0].id)).status).toBe(200);
+    expect((await signIns(here.accessToken)).map((s) => s.id)).not.toContain(lostId);
+    expect(await signIns(here.accessToken)).toHaveLength(2);
+
+    // The same Google identity, linked again by a sign-in under the account's own address.
+    const again = await withGoogle();
+    expect((await store.users.getByIdentity('google', 'google-subject-0001'))?._id).toBe('account-1');
+    for (const [clientId, ended] of [['app-google', lost], ['app-connector', assistant]] as const) {
+      await expect(oauth.refreshUserToken({ clientId, refreshToken: ended.refreshToken })).rejects.toMatchObject({ error: 'invalid_grant' });
+    }
+    expect((await signIns(here.accessToken)).map((s) => s.id)).not.toContain(lostId);
+    expect((await signIns(here.accessToken)).map((s) => s.id)).toContain(decodeJwt(again.accessToken).sid);
+    await expect(refresh('app-web', here)).resolves.toBeDefined();
+    await expect(refresh('other-web', elsewhere)).resolves.toBeDefined();
+
+    const prn = (await user()).principalId;
+    const [entry] = await audit();
+    expect(entry).toMatchObject({ action: 'user.identity_removed', meta: { seat: 'self', own: true, sessions: 2 } });
+    expect([...(entry.meta!.clients as string[])].sort()).toEqual(['app-connector', 'app-google']);
+    const revoked = (await store.outbox.list()).filter((e: any) => e.type === 'SessionsRevoked') as any[];
+    expect(revoked.map((e) => [e.subject_id, e.seat, e.body.scope, e.body.client, e.body.sessions]).sort((a, b) => a[3].localeCompare(b[3]))).toEqual([
+      [prn, 'self', 'client', 'app-connector', 1],
+      [prn, 'self', 'client', 'app-google', 1]
+    ]);
+  });
+
+  it('ends no sign-in where the removal is refused', async () => {
+    await account('account-1', 'learner@example.test', { password: false, identities: [TWO[0]] });
+    const token = await withGoogle();
+    expect((await remove(token.accessToken, (await ways(token.accessToken)).identities[0].id)).status).toBe(409);
+    await expect(oauth.refreshUserToken({ clientId: 'app-google', refreshToken: token.refreshToken })).resolves.toBeDefined();
+  });
+
+  it('keeps the identity linked when a write fails part way through its sign-ins, and records what ended', async () => {
+    await account('account-1', 'learner@example.test', { identities: [TWO[0]] });
+    for (let i = 0; i < 60; i += 1) await fixtures.session(store, { _id: `s-${i}`, contactId: 'google-subject-0001', clientId: 'app-google' });
+    const token = (await withPassword()).accessToken;
+    const [{ id }] = (await ways(token)).identities;
+    const commit = store.commit.bind(store);
+    let calls = 0;
+    const broken = vi.spyOn(store, 'commit').mockImplementation(async (tx) => {
+      calls += 1;
+      if (calls === 2) throw new Error('the table is gone');
+      return commit(tx);
+    });
+    const res = await remove(token, id);
+    broken.mockRestore();
+    expect(res.status).toBe(500);
+    expect((await res.json()).error).toBe('sessions_partially_ended');
+    expect((await user()).identities).toHaveLength(1);
+    expect(await audit()).toEqual([]);
+    const entries = (await store.audit.latest(50)).filter((e) => e.action === 'sign_in.end');
+    expect(entries).toEqual([expect.objectContaining({ meta: expect.objectContaining({ sessions: 50, cutShort: true, of: 60 }) })]);
+    expect(await changes()).toEqual([]);
+
+    expect((await remove(token, id)).status).toBe(200);
+    expect((await user()).identities).toEqual([]);
+    expect((await audit()).map((e) => e.meta!.sessions)).toEqual([10]);
   });
 
   it('knows no id of another person\'s identity, nor a subject', async () => {

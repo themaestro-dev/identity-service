@@ -37,6 +37,12 @@ related:
 > `field: google_identity` (they removed a linked Google identity of theirs), by the person in the `self`
 > seat, in the change's transaction, never with a value. An operator's linking and unlinking stay without an
 > event, as *Interim* says.
+>
+> `SessionsRevoked@1` is also emitted for a person's own ending of their sign-ins: one (`DELETE
+> /v1/me/sign-ins/{id}`), every one but the current (`end-others`, US-0414), or those made with a Google
+> identity they remove (US-0413). The person is subject and actor, in the `self` seat at `O0`; the body is
+> `{ scope: client, client, sessions }`, **one event for each client** whose sign-ins ended, never `scope:
+> all`, written in the transaction of the last batch with the one audit-log entry.
 
 ## Context
 

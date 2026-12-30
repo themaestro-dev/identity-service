@@ -28,7 +28,7 @@ It issues two kinds of JWT, both RS256-signed and verifiable via a published JWK
 Both carry **`prn`** — the **maestro principal id** (`prn-h-…` a human, `prn-a-…` an agent, `prn-w-…` a
 workload) this service mints and keeps in its `principals` registry — and `principal_kind` (ADR-0022).
 identity-service is **maestro's principal registry**: it emits `PrincipalRegistered`, `PrincipalSuspended`,
-`PrincipalReinstated`, `PrincipalProfileChanged`, `SeatOccupancyChanged` and `SessionsRevoked` (a person's sessions ended — an administrator's, or the person's own on one connector client) as maestro **spine** envelopes through a transactional
+`PrincipalReinstated`, `PrincipalProfileChanged`, `SeatOccupancyChanged` and `SessionsRevoked` (a person's sessions ended — an administrator's, or the person's own: on one connector client, on their other clients one at a time or all but the current one, or by removing a Google identity; one event per client) as maestro **spine** envelopes through a transactional
 **outbox** that a relay drains into maestro's archive (`RECORD_SINK`). An application's role is the
 **seat**; an assignment is its occupancy. An act the spine would refuse is not performed.
 

@@ -450,9 +450,10 @@ export class ComponentAuthClient {
 
   /**
    * Remove a Google identity linked to the person, by the id `getSignInWays` gave, and answer the ways left
-   * (US-0413). `DELETE /v1/me/identities/google/{id}`. Refused with `details.error` `only_way` while it is
-   * their only way of signing in. A later verified Google sign-in under the account's own address links
-   * again.
+   * (US-0413). `DELETE /v1/me/identities/google/{id}`. Every sign-in made with that identity ends with it,
+   * the one `token` came from included if it was. Refused with `details.error` `only_way` while it is their
+   * only way of signing in. A later verified Google sign-in under the account's own address links it again,
+   * as a new sign-in: an ended one does not come back.
    */
   async removeGoogleIdentity(token: string, identityId: string): Promise<SignInWays> {
     if (!identityId) throw new Error('identityId is required to remove an identity');
