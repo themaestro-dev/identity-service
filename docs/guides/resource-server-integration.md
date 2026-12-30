@@ -62,9 +62,10 @@ own permissions. (ADR-0005, RQ-0005 scope §5; ADR-0019 for the app-scoping and 
 - **JWKS** at `/.well-known/jwks.json` for signature verification.
 - **OAuth2 endpoints** — `/oauth2/token` (local password grant) and authorization-code + PKCE
   (Google SSO).
-- **A login widget** — the `@themaestro-dev/identity-service-react` `<Login/>` component.
+- **The sign-in page** at `/oauth2/authorize`, in your application's look — or, for a form of your own, the
+  password grant (the SDK's `loginWithPassword`).
 - **Operator entitlement & role provisioning** — per-application **assignments** (`POST /admin/v1/assignments`,
-  the console, or the seed's per-user `assignments:`), drawing roles from each application's **role
+  the maestro console's Identity pages, or the seed's per-user `assignments:`), drawing roles from each application's **role
   catalogue** (ADR-0019; see [deployment configuration](./tenant-config.md)).
 
 ## What your product owns
@@ -96,16 +97,16 @@ An unknown role still → no capabilities (logged); default safely. An absent `r
 is assigned to your app but granted no roles — pick a documented default (e.g. a baseline role) rather
 than failing closed silently.
 
-## Admin UI is identity-service's job — build once
+## User administration is the realm's job — build once
 
-User and role administration (create user, reset password, lock, **assign roles**) is
-identity-service data and belongs inside its security boundary. **Products do not build their own
-user-management surfaces** — that would duplicate the same admin UI over the same data N times.
-Provisioning is available three ways over one audited service layer (ADR-0007): the `manage-users`
-CLI, the authenticated [`/admin/v1` HTTP API](../reference/api.md#admin-v1-management-plane) (with an
-MCP server for agents), and the operator [admin console](../../console/README.md) — all
-identity-service deliverables that serve every product. A product may own **only** a *read-only*
-view of its own role → capability mapping (it mutates nothing and owns no identity).
+User and role administration (lock, disable, a set-password link, **assign roles**) is identity-service
+data and belongs inside its security boundary. **Products do not build their own user-management
+surfaces** — that would duplicate the same screens over the same data N times. It is done once for the
+realm, over one audited service layer (ADR-0007): the `manage-users` CLI, the authenticated
+[`/admin/v1` HTTP API](../reference/api.md#admin-v1-management-plane) and its MCP server, and, for the
+realm's operator, the **Identity** pages of the tenant's maestro console, which call that API
+([ADR-0026](../design/decisions/0026-api-only-no-console-no-ui-package.md)). A product may own **only** a
+*read-only* view of its own role → capability mapping (it mutates nothing and owns no identity).
 
 ## Integrate via the verifier-SDK pattern, not bespoke code
 
@@ -115,7 +116,7 @@ Don't re-implement JWKS handling per product. The integration surface is:
   enforcement, claim extraction. *Reference implementation:* sovereign-copilot's
   `src/chat_api/edgeauth.py` (Python). Promote shared verifiers into versioned libraries as more
   products integrate.
-- The **`<Login/>` widget** for the frontend.
+- The **headless SDK**'s login helpers, for the frontend and its server.
 
 ## Fronting your own MCP endpoint (ADR-0009 Phase 2)
 
@@ -136,7 +137,7 @@ endpoint, so no other product can mint a token your resource server would accept
 ## Operational notes
 
 - **Adding roles and access is operator config, not code.** Define your app's role **catalogue** on the
-  **application** (ADR-0020), then **assign** users to the app with roles (`POST /admin/v1/assignments` or the console — ADR-0019).
+  **application** (ADR-0020), then **assign** users to the app with roles (`POST /admin/v1/assignments` or the maestro console's Identity pages — ADR-0019).
   The catalogue, assignments, and the admin surface already ship — no identity-service code change is
   needed to light up RBAC in a consuming product.
 - **Role and entitlement changes have a refresh-window latency.** The assignment is re-read at each token
