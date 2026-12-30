@@ -42,6 +42,10 @@ applications:
       #   isConfidential: true
       #   secret: ${DEMO_RUNTIME_SECRET}
       #   audience: maestro-workspace     # OVERRIDE if this runtime's token is aimed elsewhere
+      # - id: demo-invitations           # makes sign-up passes for invited people, and nothing else
+      #   grantTypes: [client_credentials]
+      #   scopes: [signup:passes]
+      #   isConfidential: true
 
 users:
   - email: demo@fps4.nl

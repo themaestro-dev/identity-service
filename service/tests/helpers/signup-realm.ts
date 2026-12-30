@@ -51,7 +51,9 @@ export function browser(base: () => string): Browser {
     authorize,
     async signIn(clientId, extra) {
       const started = await authorize(clientId, extra);
-      const location = started.headers.get('location');
+      // A redirect to Google, or the Google link of a page that offers a password beside it.
+      const location = started.headers.get('location')
+        ?? /href="(https:\/\/accounts\.google\.test[^"]+)"/.exec(await started.text())?.[1].replace(/&amp;/g, '&');
       if (!location) throw new Error(`no Google leg: ${started.status}`);
       const state = new URL(location).searchParams.get('state')!;
       return fetch(`${base()}/oauth2/callback?${new URLSearchParams({ code: 'g', state })}`, { redirect: 'manual' });

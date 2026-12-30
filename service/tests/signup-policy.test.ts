@@ -135,7 +135,7 @@ describe('AC-1: the first sign-in is the sign-up', () => {
     expect(events.map((e) => e.type)).toEqual(['PrincipalRegistered', 'SeatOccupancyChanged']);
     expect(events[1]).toMatchObject({ acting: user.principalId, seat: 'self', body: { seat: 'learner', application: 'shop', change: 'granted' } });
     const [entry] = await audits('signup');
-    expect(entry).toMatchObject({ targetType: 'user', targetId: user._id, meta: { application: 'shop', role: 'learner' } });
+    expect(entry).toMatchObject({ targetType: 'user', targetId: user._id, meta: { application: 'shop', role: 'learner', pass: false } });
     expect(JSON.stringify(entry)).not.toContain('mail.test');
   });
 

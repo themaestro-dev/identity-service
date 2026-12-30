@@ -245,6 +245,9 @@ Browser entry point for user login (RQ-0001). Validates the client and the regis
   name a `resource`, and one of the credential's own, else `400 invalid_target` whose description says which
   (`resource is required …`, or `resource <value> is not one this client is registered for`). The application's
   registry and this service's own MCP resource do not stand in for it.
+- `signup_pass` (optional) – a [pass](#a-pass-for-an-invited-person) the application made for this person, where
+  it has a [sign-up policy](#sign-up-by-policy). It is kept only as a hash on the login and counts for nothing
+  anywhere else.
 
 `redirect_uri` is matched against the client's registered addresses **exactly, whole string** — no pattern, no
 loopback rule, no second host — before anything else is shown; a request whose address differs in any character
@@ -406,8 +409,8 @@ Nothing about a refused person is written or logged; the only trace is one more 
 reason.
 
 **The record.** A sign-up writes `PrincipalRegistered` (a new account) and `SeatOccupancyChanged` to the
-outbox, and one audit entry: `action` `signup`, `targetId` the account, `meta.application` and `meta.role`.
-No name, address or Google subject is in either.
+outbox, and one audit entry: `action` `signup`, `targetId` the account, `meta.application`, `meta.role`,
+`meta.pass`. No name, address or Google subject is in either.
 
 **Who reads and writes it.** Only the realm's operator, as for [a look](#an-applications-look): a person's token
 with an operator role, issued to a client named in `ADMIN_OPERATOR_CLIENTS`. A client-credentials token gets
@@ -422,6 +425,45 @@ A write is refused `400 invalid_signup_policy`, naming the `field`. There is no 
 an application. The role a policy gives cannot be dropped from the catalogue (`409 role_in_signup_policy`).
 The MCP tools `get_signup_policy` and `set_signup_policy` are the same two acts, for an operator only. A
 [seed](../guides/tenant-config.md#sign-up-by-policy) writes a policy's first values only.
+
+### A pass for an invited person
+
+An application that invited somebody may let them in although the week is full. Its **service** asks for a pass
+when the person accepts, while the invitation is valid, and sends the browser to
+`/oauth2/authorize?…&signup_pass=<pass>`.
+
+- A pass is for the application of the credential that asked, names nobody, lasts at most 30 minutes and works
+  once. Ask again when the person starts again.
+- It gets its holder past a **full week** only, never past the limit in all or a pause. Somebody it gets in
+  takes a place in all and none of the week's.
+- It is spent by the sign-up it is part of, and by nothing else: not by a refusal, nor by somebody who already
+  has access.
+- A pass that is unknown, expired, spent or another application's is the same as none, with no word about it.
+
+## `POST /v1/signup-passes`
+
+Make one. The token is a `client_credentials` token whose client holds the scope **`signup:passes`**, checked on
+the client's record at every call. A credential with that scope makes passes and can do nothing else here: the
+management plane, `/principals` and `/v1/approvals` refuse it, so give it no other scope.
+
+```http
+POST /v1/signup-passes
+Authorization: Bearer eyJ…
+Content-Type: application/json
+
+{ "expiresIn": 600 }        # optional, seconds; 1800 if absent, and never more
+
+201  { "pass": "…", "expiresIn": 600, "expiresAt": "2027-01-04T09:40:00.000Z" }
+```
+
+The pass is shown once and kept only as a hash. Each one is an audit entry (`signup_pass.create`,
+`principalClientId` the asking client, `targetId` the application) with neither the pass nor its hash. Every
+answer is `Cache-Control: no-store`.
+
+- `400 invalid_request` – anything but `expiresIn` in the body, or an `expiresIn` that is no whole number above 0.
+- `401 unauthorized` – no bearer token, or one this service cannot verify.
+- `403 forbidden` – a person's token, or a credential without the scope.
+- `429 slow_down` – with `Retry-After`: 60 a minute per IP and per client, 600 deployment-wide.
 
 ---
 

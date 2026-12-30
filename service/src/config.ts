@@ -160,6 +160,11 @@ export const CONFIG = {
   signup: {
     timeZone: parseTimeZone(process.env.REALM_TIME_ZONE)
   },
+  // `POST /v1/signup-passes` (US-0578). Fixed ceilings on abuse, not deployment knobs: an application asks
+  // for a pass when a person accepts an invitation.
+  signupPasses: {
+    rateLimit: { perIpPerMinute: 60, globalPerMinute: 600, perClientPerMinute: 60 }
+  },
   // `GET /v1/me/connections` and `DELETE /v1/me/connections/{clientId}` (maestro US-0403): a person's own
   // calls. Each reads the older-sessions path, which reads every refresh token issued in the refresh
   // window, so any signed-in person could drive that cost: bound it. Per IP and global run before the

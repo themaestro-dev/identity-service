@@ -344,6 +344,7 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
       scope,
       idp: idpKind,
       resource: input.resource,
+      ...(input.signupPass ? { signupPassHash: sha256Hex(input.signupPass) } : {}),
       loginToken,
       googleState,
       nonce,
@@ -504,7 +505,8 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
       const arrival = await signups.arrive({
         applicationId: application._id,
         client,
-        identity: { subject: identity.sub, email: identity.email, emailVerified: identity.emailVerified }
+        identity: { subject: identity.sub, email: identity.email, emailVerified: identity.emailVerified },
+        passHash: record.signupPassHash
       });
       if (arrival.outcome === 'closed') throw new AccessDeniedError('Sign-up is not open');
       return arrival.outcome === 'refused' ? { application, reason: arrival.reason, message: arrival.message } : undefined;

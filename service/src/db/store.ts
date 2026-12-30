@@ -22,6 +22,7 @@ import { preferences } from './preferences.js';
 import { principals } from './principals.js';
 import { sessions } from './sessions.js';
 import { signingKeys } from './signing-keys.js';
+import { signupPasses } from './signup-passes.js';
 import { tokens } from './tokens.js';
 import type { Transaction } from './transaction.js';
 import { users } from './users.js';
@@ -45,6 +46,7 @@ export interface Store {
   readonly assignments: ReturnType<typeof assignments>;
   readonly signingKeys: ReturnType<typeof signingKeys>;
   readonly sessions: ReturnType<typeof sessions>;
+  readonly signupPasses: ReturnType<typeof signupPasses>;
   readonly audit: ReturnType<typeof audit>;
   readonly preferences: ReturnType<typeof preferences>;
   readonly principals: ReturnType<typeof principals>;
@@ -80,6 +82,7 @@ export function createStore(config: StoreConfig, clients_?: { client: DynamoDBCl
     assignments: assignments(db),
     signingKeys: signingKeys(db),
     sessions: sessions(db),
+    signupPasses: signupPasses(db),
     audit: audit(db),
     preferences: preferences(db),
     principals: principals(db),

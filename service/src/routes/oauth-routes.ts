@@ -71,7 +71,9 @@ router.get('/authorize', authorizeLimiter, async (req: Request, res: Response) =
       codeChallengeMethod: req.query?.code_challenge_method ? String(req.query.code_challenge_method) : undefined,
       state: req.query?.state ? String(req.query.state) : undefined,
       scope: parseScope(scopeParam),
-      resource: req.query?.resource ? String(req.query.resource) : undefined
+      resource: req.query?.resource ? String(req.query.resource) : undefined,
+      // A pass an application made for this person (maestro ADR-0101 §6). Never logged, echoed or kept.
+      signupPass: typeof req.query?.signup_pass === 'string' ? req.query.signup_pass : undefined
     });
     if (result.mode === 'login') {
       return sendLoginPage(res, {

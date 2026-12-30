@@ -57,6 +57,8 @@ export interface StartAuthorizationInput {
    * unrecognized resource is rejected (`invalid_target`).
    */
   resource?: string;
+  /** A sign-up pass an application made for this person (maestro ADR-0101 §6); kept as its hash only. */
+  signupPass?: string;
 }
 
 /**

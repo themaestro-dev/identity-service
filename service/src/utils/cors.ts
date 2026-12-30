@@ -111,7 +111,8 @@ export function corsErrorHandler(
     // rejected sign-in is indistinguishable from any other 403, and diagnosing one costs a packet
     // capture. `Origin` is a public request header, not a credential; the rest is ordinary request shape.
     logger.warn(
-      { origin: req.headers.origin, method: req.method, path: req.originalUrl, host: req.headers.host },
+      // Without the query: it may carry a sign-up pass, which is in no log (maestro ADR-0101 §6).
+      { origin: req.headers.origin, method: req.method, path: req.originalUrl.split('?')[0], host: req.headers.host },
       'rejected a request whose Origin is not allowed'
     );
     res.status(403).json({ error: 'origin_not_allowed', error_description: 'Origin not allowed' });

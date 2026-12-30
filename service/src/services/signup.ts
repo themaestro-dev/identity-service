@@ -1,5 +1,5 @@
 /**
- * The first sign-in that is the sign-up (maestro ADR-0101 §2–§5, US-0577). Asked when
+ * The first sign-in that is the sign-up (maestro ADR-0101 §2–§5, US-0577; a pass, §6, US-0578). Asked when
  * somebody comes back from Google to an application that has a sign-up policy.
  *
  * A person with no access to the application gets the account (or uses the one they have in the realm), the
@@ -54,6 +54,8 @@ export interface ArrivalInput {
   applicationId: string;
   client: OAuthClientDocument;
   identity: SignupIdentity;
+  /** SHA-256 of the pass the login began with, where it began with one. */
+  passHash?: string;
 }
 
 /** Where the account this identity would sign in as was found, if anywhere. */
@@ -103,13 +105,20 @@ export function createSignupService(deps: SignupDependencies) {
     return { application, policy };
   }
 
-  /** What stands in the way, if anything, and this week's count as it was read. */
-  async function limits(applicationId: string, policy: SignupPolicy, at: Date) {
+  /** A pass of this application that has not run out, else nothing: any other is as none. */
+  async function validPass(passHash: string | undefined, applicationId: string, at: Date): Promise<boolean> {
+    if (!passHash) return false;
+    const pass = await store.signupPasses.get(passHash);
+    return Boolean(pass && pass.applicationId === applicationId && pass.expiresAt.getTime() > at.getTime());
+  }
+
+  /** What stands in the way, if anything, and this week's count as it was read. A pass gets past the week only. */
+  async function limits(applicationId: string, policy: SignupPolicy, hasPass: boolean, at: Date) {
     const week = weekCounter(applicationId, weekStart(at, zone()));
     const signups = await store.counters.read(week);
     const refusal: Refusal | undefined = policy.paused ? 'paused'
       : await countWithAccess(store, applicationId) >= policy.total ? 'full'
-        : signups >= policy.perWeek ? 'week_full'
+        : !hasPass && signups >= policy.perWeek ? 'week_full'
           : undefined;
     return { refusal, week, signups };
   }
@@ -130,7 +139,8 @@ export function createSignupService(deps: SignupDependencies) {
       const open = await opening(applicationId, client);
       if (!open) throw new ConditionFailed('signup_policy');
       const { policy } = open;
-      const { refusal, week, signups } = await limits(applicationId, policy, at);
+      const hasPass = await validPass(input.passHash, applicationId, at);
+      const { refusal, week, signups } = await limits(applicationId, policy, hasPass, at);
       if (refusal) throw new Refused(refusal, policy);
 
       const acts: Act[] = [];
@@ -154,11 +164,13 @@ export function createSignupService(deps: SignupDependencies) {
       store.assignments.create(tx, {
         userId, applicationId, roles: [policy.role], status: 'active', createdBy: 'signup', createdAt: at, updatedAt: at
       });
-      store.counters.advance(tx, week, signups, 1);
+      // A pass takes a place in all, not one of the week's.
+      if (hasPass) store.signupPasses.spend(tx, input.passHash!);
+      else store.counters.advance(tx, week, signups, 1);
       store.audit.put(tx, {
         _id: uuidv7(), at, principalSubject: userId, action: 'signup', method: 'GET', path: '/oauth2/callback',
         targetType: 'user', targetId: userId, status: 200,
-        meta: { ...(principalId ? { principal: principalId } : {}), application: applicationId, role: policy.role }
+        meta: { ...(principalId ? { principal: principalId } : {}), application: applicationId, role: policy.role, pass: hasPass }
       });
       if (record && principalId) {
         acts.push({ type: 'SeatOccupancyChanged', subject: principalId, body: { seat: policy.role, application: applicationId, change: 'granted', oversight_level: 'O0' } });
@@ -185,7 +197,7 @@ export function createSignupService(deps: SignupDependencies) {
 
     // Looked at before anything is written for them, and again inside the transaction.
     const at = nowFn();
-    const { refusal } = await limits(input.applicationId, open.policy, at);
+    const { refusal } = await limits(input.applicationId, open.policy, await validPass(input.passHash, input.applicationId, at), at);
     if (refusal) throw new Refused(refusal, open.policy);
     await signUp(input, email, found);
     return { outcome: 'proceed' };
@@ -202,7 +214,7 @@ export function createSignupService(deps: SignupDependencies) {
           deps.logger?.info?.({ applicationId: input.applicationId, reason: err.reason }, 'sign-up refused');
           return { outcome: 'refused', reason: err.reason, message: err.policy.messages?.[MESSAGE_OF[err.reason]] };
         }
-        // Another request moved what this one read (the same person twice): decide again.
+        // Another request moved what this one read (the same person twice, a pass spent): decide again.
         if ((err instanceof ConditionFailed || err instanceof TransactionConflict) && attempt < 3) continue;
         throw err;
       }

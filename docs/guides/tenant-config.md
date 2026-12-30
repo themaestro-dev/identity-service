@@ -463,6 +463,21 @@ number or lifts a pause; change it on the management plane (`PUT /admin/v1/appli
 the MCP tool `set_signup_policy`). Settle [`accountSubject`](#one-subject-for-google-and-a-password-maestro-adr-0101-7)
 and its warning first, publish the Google app for everyone, and set `REALM_TIME_ZONE`.
 
+**A pass for people the application invited** needs one credential of its own, with the one scope and, as any
+machine credential, no secret in the file (`rotate_client_secret` issues it):
+
+```yaml
+      - id: demo-invitations
+        name: Demo Invitations
+        grantTypes: [client_credentials]
+        scopes: [signup:passes]     # makes passes for this application, and nothing else
+        isConfidential: true
+```
+
+Its service asks [`POST /v1/signup-passes`](../reference/api.md#post-v1signup-passes). The pass travels in the
+query of `/oauth2/authorize`: check that nothing in front of the service (a CDN's or a proxy's access log)
+records query strings.
+
 ## Application role catalogues & assignments (ADR-0019)
 
 Since [ADR-0019](../design/decisions/0019-application-assignments-and-app-roles.md) roles are **app-scoped**,

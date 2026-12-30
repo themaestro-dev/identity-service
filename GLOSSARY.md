@@ -29,6 +29,10 @@ Terms where identity-service's business language and code diverge, or that a con
 - **Place** — one person's room under a sign-up policy. A place **in the week** is taken by somebody who signs
   themselves up; a place **in all** by everyone with access, however they came.
 
+- **Pass** — an application's word that the holder may sign up although the week is full: one use, at most 30
+  minutes, naming nobody ([`POST /v1/signup-passes`](docs/reference/api.md#post-v1signup-passes)). Not an
+  **invite**, which is an operator's code that registers a password account.
+
 - **Credential** — an OAuth **client** *under* an application (`oauth_clients`, keyed by `applicationId` —
   ADR-0020): the auth material that authenticates *as* the application. A product is typically a
   **user-login (web) credential** (`password`/`authorization_code`) plus a **machine/runtime credential**
