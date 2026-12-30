@@ -2,7 +2,7 @@
 title: "0012: Federated identity is a first-class user record — JIT-provisioned on login, linked on verified email, resolved without changing the token contract"
 summary: "Google-authenticated people are currently never persisted: the users collection is local-password-only, so federated logins get no roles (RQ-0005 silently fails for them), bypass status/lockout, and are invisible to the admin plane. Make the users collection provider-agnostic (passwordHash optional, an identities[] list), just-in-time provision a canonical user on first federated login, and resolve roles/status through the linked identity — WITHOUT changing the issued token's email/sub claims (the RQ-0001 fixed contract maestro already verifies). Auto-link a federated identity to an existing local account only on a verified, matching email; otherwise keep them separate and leave linking to an operator. Refines ADR-0011; consumes the RQ-0001/RQ-0002 identity contract."
 status: accepted
-last_updated: 2026-07-01
+last_updated: 2026-12-30
 date: 2026-07-01
 related:
   - ./0011-identity-data-operating-model-and-mcp-scope.md
@@ -117,3 +117,13 @@ duplicates).
   yet capture) and **realizes** RQ-0001's deferred "store both, match on either." ADR-0005 is unaffected:
   authorization still lives in the consumer; this only makes the `roles` *hint* correct for federated
   users.
+
+## Note, 2026-12-30: an application may ask for one subject
+
+maestro ADR-0101 (`art-x4jemfqz74`) §7 replaces, **for an application that asks
+for it** (`accountSubject`), what this decision says of the subject: its tokens carry the account id as `sub`
+for a Google sign-in too. Every other application is as decided above. The same section adds a second way an
+identity joins an account: an operator names the Google address on it beforehand, and the first sign-in Google
+has verified for that address joins it. The linking signal stays `email_verified`
+([API](../../reference/api.md#the-subject)).
+

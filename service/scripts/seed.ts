@@ -197,7 +197,11 @@ export async function runSeed({ config, store, operatorEmail, record, now = new 
     // The application owns its name, default audience, role catalogue, and protected-resource registry
     // (ADR-0020, ADR-0009 Phase 2). Like `roles`, `resources` is REPLACED wholesale on every run — a seed
     // file naming an application must restate both in full or it silently empties them.
-    await store.applications.upsert(app.id, { name: app.name, audience: app.audience, roles: app.roles ?? [], resources: app.resources ?? [] }, now);
+    await store.applications.upsert(app.id, {
+      name: app.name, audience: app.audience, roles: app.roles ?? [], resources: app.resources ?? [],
+      ...(app.accountSubject !== undefined ? { accountSubject: app.accountSubject } : {}),
+      ...(app.language !== undefined ? { language: app.language } : {})
+    }, now);
     appsUpserted++;
   }
 

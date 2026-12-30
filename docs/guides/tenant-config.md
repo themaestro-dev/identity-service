@@ -2,7 +2,7 @@
 title: Deployment Configuration Guide
 summary: How to configure a deployment of identity-service — the realm-wide env settings, applications (with their role catalogues and default audience), OAuth-client credentials under them, local users, per-user application assignments, Google SSO, registration/invites, and the nested seed config.
 status: current
-last_updated: 2026-07-09
+last_updated: 2026-12-30
 owners: [architect]
 related:
   - docs/reference/api.md
@@ -323,7 +323,63 @@ with the **same email already exists** in the deployment (e.g. a local-password 
 identity is linked onto it **only when Google reports the email verified**; an unverified-email collision
 is **denied**, never merged (account-takeover guard). Operators can link/unlink identities manually via
 `POST /admin/v1/users/link-identity` / `unlink-identity`. The issued token is unchanged by any of this —
-`sub` stays the Google subject. See [ADR-0012](../design/decisions/0012-federated-identity-and-account-linking.md).
+`sub` stays the Google subject, unless the application asks for the account id (next section). See
+[ADR-0012](../design/decisions/0012-federated-identity-and-account-linking.md).
+
+### One subject for Google and a password (maestro ADR-0101 §7)
+
+A product that keeps its records under the token's `sub` loses sight of a person who had a password and starts
+using Google, since `sub` is then Google's. An application may ask for the **account id** instead, for every
+client and every sign-in:
+
+```yaml
+applications:
+  - id: demo
+    name: Demo
+    audience: demo-workspace
+    accountSubject: true        # `sub` is the account id, for Google and a password alike
+```
+
+or `PUT /admin/v1/applications/{id}/account-subject` with `{ "accountSubject": true }`. A seed file that does
+not mention it leaves it as it is; `accountSubject: false` turns it off. **Turning it on changes the `sub` of
+people who already sign in with Google to that application**, from their next token or refresh: move the
+product's records first. Without it, nothing changes.
+
+> **Warning: settle this before turning `accountSubject` on for an application.** A verified Google sign-in
+> joins any account with the same address, without checking that the account's own address was ever verified,
+> and the account keeps its password. Someone who registered a person's address first then shares that person's
+> subject, and sees what the application keeps under it. This can have happened under registration `open`
+> (anyone), and `invite` (the holder of an invite not bound to an address); under `closed` only to accounts an
+> operator or the seed made, or made while the realm was in another mode. See
+> [the subject](../reference/api.md#the-subject).
+
+A person whose account has another address than their Google one is not recognised by email. Name their Google
+address on the account **before** their first Google sign-in (`POST /admin/v1/users/name-google-email` or the
+MCP tool `name_google_email`; [API](../reference/api.md#the-subject)); otherwise they keep to their password.
+
+### Google and a password on one page
+
+A client may offer both on the service's sign-in page: the Google button first, the address-and-password form
+folded under it, opened without a script. Name it in the deployment's environment:
+
+```bash
+GOOGLE_AND_PASSWORD_CLIENTS=demo-web
+```
+
+Its application must give one subject per person (`accountSubject`, above), so **set that first**: a listed
+client without it stops the start-up. A list in the environment, not the seed, like
+`GOOGLE_FEDERATED_CLIENTS`, which keeps its meaning for every client not named here.
+
+The seed is not held to what the admin API refuses: a file that sets `accountSubject: false` on the application,
+or moves a listed client to an application without it, is written, and the **next start fails**.
+
+### The language of the sign-in page
+
+An application may set `language: nl` (seed, `POST /admin/v1/applications`, or
+`PUT /admin/v1/applications/{id}/language` with `{ "language": "nl" }`; `null` removes it). The service's own
+words on its sign-in page, the errors of a sign-in and the page's frame are then Dutch; with `en` or none they
+are English. A look's `heading`, `line`, `name` and links are the application's own words and are shown as
+written. A seed file that does not mention it leaves it as it is.
 
 ## Local username/password login (RQ-0002)
 

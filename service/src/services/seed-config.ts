@@ -4,6 +4,8 @@
 // there is no tenant layer; the application is the product-level unit (ADR-0020). Pure (no I/O) so it is
 // unit-testable; the loader script (`scripts/seed.ts`) handles YAML reading and the table's upserts.
 
+import { LANGUAGES, type Language } from '../look/words.js';
+
 const GRANTS_NEEDING_AUDIENCE = new Set(['password', 'authorization_code']);
 
 export interface SeedAppRole {
@@ -40,6 +42,11 @@ export interface SeedApplication {
   /** Protected resources this application owns — the RFC 8707 `resource` values its credentials may
    *  bind a token to (ADR-0009 Phase 2), e.g. its MCP endpoint URL. */
   resources?: string[];
+  /** Tokens carry the person's account id as `sub`, however they signed in (maestro ADR-0101 §7). Left
+   *  out, a run does not change what the application has. */
+  accountSubject?: boolean;
+  /** The language of the sign-in page's own words (maestro ADR-0101 §8). Left out, a run does not change it. */
+  language?: Language;
   credentials?: SeedCredential[];
 }
 
@@ -203,7 +210,17 @@ export function parseSeedConfig(raw: unknown, env: Record<string, string | undef
     const credentials: SeedCredential[] = Array.isArray(a.credentials)
       ? a.credentials.map((c, ci) => parseCredential(c, `${aw}.credentials[${ci}]`, audience, env))
       : [];
-    return { id: a.id, name: a.name, audience, roles, resources, credentials };
+    if (a.accountSubject !== undefined && typeof a.accountSubject !== 'boolean') {
+      throw new SeedConfigError(`${aw} (${a.id}) accountSubject must be true or false`);
+    }
+    if (a.language !== undefined && !LANGUAGES.includes(a.language as Language)) {
+      throw new SeedConfigError(`${aw} (${a.id}) language must be one of ${LANGUAGES.join(', ')}`);
+    }
+    return {
+      id: a.id, name: a.name, audience, roles, resources, credentials,
+      ...(a.accountSubject !== undefined ? { accountSubject: a.accountSubject as boolean } : {}),
+      ...(a.language !== undefined ? { language: a.language as Language } : {})
+    };
   }) : [];
 
   // Applications (and their catalogues) must be defined before an assignment can reference them.

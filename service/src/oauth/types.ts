@@ -78,6 +78,9 @@ export type StartAuthorizationResult =
      *  `form-action`, because a redirect that RESULTS from a form submission is checked against that
      *  directive — omit it and the browser silently refuses to deliver the OAuth callback. */
     redirectUri: string;
+    /** Google's authorize address for this login, where the page offers Google beside the form (maestro
+     *  ADR-0101 §8). Either way finishes the one login. */
+    googleUrl?: string;
   };
 
 export interface LocalLoginInput {

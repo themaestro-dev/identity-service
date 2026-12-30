@@ -32,8 +32,12 @@ export function applications(db: Db) {
     /** Set fields on an existing application; null if there is none. */
     update: (id: string, set: Partial<ApplicationDocument>) => updateItem<ApplicationDocument>(db, applicationKey(id), { set }),
 
-    /** The seed's reconcile: structure replaced every run, `createdAt` kept from the first. */
-    upsert(id: string, fields: Pick<ApplicationDocument, 'name' | 'audience' | 'roles' | 'resources'>, now = new Date()) {
+    /**
+     * The seed's reconcile: structure replaced every run, `createdAt` kept from the first. `accountSubject`
+     * and `language` are set only where the file says them: a file that does not mention the first never
+     * changes anybody's `sub`.
+     */
+    upsert(id: string, fields: Pick<ApplicationDocument, 'name' | 'audience' | 'roles' | 'resources' | 'accountSubject' | 'language'>, now = new Date()) {
       const set = toAttributes({ kind: KIND, _id: id, ...fields, updatedAt: now }) as Record<string, unknown>;
       const expr = upsertExpression({ ...set, audience: fields.audience }, { createdAt: now.toISOString() });
       return updateRawItem<ApplicationDocument>(db, applicationKey(id), expr.UpdateExpression, { names: expr.ExpressionAttributeNames, values: expr.ExpressionAttributeValues });

@@ -3,6 +3,7 @@ import type { Request, Response } from 'express';
 import { oauthServer } from '../container.js';
 import { CONFIG } from '../config.js';
 import { frameFor, pageHeaders, signInPage, unknownClientPage, type Frame, type FramedApplication } from '../look/page.js';
+import { errorIn, languageOf, type Language } from '../look/words.js';
 import { createRateLimiter } from '../utils/rate-limit.js';
 import {
   OAuthError,
@@ -24,7 +25,9 @@ const authorizeLimiter = createRateLimiter({
 });
 const loginLimiter = createRateLimiter({
   limit: CONFIG.auth.loginRateLimit.loginPerIpPerMinute,
-  globalLimit: CONFIG.auth.loginRateLimit.loginGlobalPerMinute
+  globalLimit: CONFIG.auth.loginRateLimit.loginGlobalPerMinute,
+  // From the form's own field: a refused flood costs no read of the table.
+  message: (req) => errorIn(languageOf(req.body), 'Too many requests, retry shortly')
 });
 
 router.post('/token', async (req: Request, res: Response) => {
@@ -71,7 +74,8 @@ router.get('/authorize', authorizeLimiter, async (req: Request, res: Response) =
     });
     if (result.mode === 'login') {
       return sendLoginPage(res, {
-        loginToken: result.loginToken, redirectUri: result.redirectUri, clientName: result.clientName, application: result.application
+        loginToken: result.loginToken, redirectUri: result.redirectUri, clientName: result.clientName, application: result.application,
+        googleUrl: result.googleUrl
       });
     }
     return res.redirect(302, result.redirectTo);
@@ -114,12 +118,13 @@ router.post('/authorize/login', loginLimiter, async (req: Request, res: Response
         redirectUri: context?.redirectUri,
         clientName: context?.clientName,
         application: context?.application,
-        error: error.description ?? error.message,
+        googleUrl: context?.googleUrl,
+        error: errorIn(languageOf(context?.application), error.description ?? error.message),
         status: 401
       });
     }
     if (error instanceof OAuthError) {
-      return handleError(res, error);
+      return handleError(res, error, await languageFor({ loginToken }));
     }
     return res.status(500).json({ error: 'server_error', error_description: 'Internal Server Error' });
   }
@@ -135,7 +140,7 @@ router.get('/callback', async (req: Request, res: Response) => {
     return res.redirect(302, result.redirectTo);
   } catch (error: any) {
     if (error instanceof OAuthError) {
-      return handleError(res, error);
+      return handleError(res, error, await languageFor({ state: String(req.query?.state ?? '') }));
     }
     return res.status(500).json({ error: 'server_error', error_description: 'Internal Server Error' });
   }
@@ -251,14 +256,29 @@ function redirectOrigin(redirectUri?: string): string | undefined {
  */
 function sendLoginPage(
   res: Response,
-  opts: { loginToken: string; redirectUri?: string; clientName?: string; application?: FramedApplication; error?: string; status?: number }
+  opts: {
+    loginToken: string; redirectUri?: string; clientName?: string; application?: FramedApplication;
+    googleUrl?: string; error?: string; status?: number
+  }
 ) {
   const formAction = ["'self'", redirectOrigin(opts.redirectUri)].filter(Boolean).join(' ');
   const frame = frameOf(opts.application);
   return res
     .status(opts.status ?? 200)
     .set(pageHeaders(frame, formAction))
-    .send(signInPage({ frame, clientName: opts.clientName, loginToken: opts.loginToken, error: opts.error }));
+    .send(signInPage({
+      frame, clientName: opts.clientName, loginToken: opts.loginToken, error: opts.error,
+      language: languageOf(opts.application), googleUrl: opts.googleUrl
+    }));
+}
+
+/** The language of a refused sign-in's sentence; a failure to tell is English, never a second error. */
+async function languageFor(handle: { loginToken?: string; state?: string }): Promise<Language> {
+  try {
+    return await oauthServer.getLoginLanguage(handle);
+  } catch {
+    return 'en';
+  }
 }
 
 /** The page's frame, naming the host the sign-in page is served on (`PUBLIC_PAGES_BASE_URL`, else the issuer). */
@@ -272,10 +292,11 @@ function parseScope(scopeParam: unknown): string[] {
     : [];
 }
 
-function handleError(res: Response, error: OAuthError) {
+/** `language`: of the application a browser's sign-in is for, where the refusal is one a person reads. */
+function handleError(res: Response, error: OAuthError, language: Language = 'en') {
   const payload: Record<string, string> = {
     error: error.error,
-    error_description: error.description ?? error.message
+    error_description: errorIn(language, error.description ?? error.message)
   };
   const headers: Record<string, string> = {};
   if (error instanceof InvalidClientError) {

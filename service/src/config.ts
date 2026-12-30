@@ -201,6 +201,9 @@ export const CONFIG = {
     // Which clients' browser login goes to Google. Empty means every client's, as before. Set, the others
     // keep the local form, so one application can move without moving the realm (ADR-0025).
     federatedClients: parseOrigins(process.env.GOOGLE_FEDERATED_CLIENTS),
+    // Which clients' sign-in page offers Google first and a password beside it (maestro ADR-0101 §8). Each
+    // one's application must ask for the account id as subject, or the service does not start.
+    offerBothClients: parseList(process.env.GOOGLE_AND_PASSWORD_CLIENTS),
     // Where Google redirects back to this service; must be a registered redirect URI on the Google app.
     redirectUri: process.env.GOOGLE_REDIRECT_URI ?? ''
   },

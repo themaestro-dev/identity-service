@@ -35,6 +35,7 @@ import type { OAuthClientDocument } from '../models/oauth-client.js';
 import type { UserDocument } from '../models/user.js';
 import type { ApplicationDocument } from '../models/application.js';
 import type { OAuthAuthorizationDocument } from '../models/oauth-authorization.js';
+import { languageOf, type Language } from '../look/words.js';
 import { ConditionFailed, type Store } from '../db/index.js';
 import { ensureClientPrincipal, ensureUserPrincipal, mintPrincipalId, principalRow, realmOf, selfContext, createRecorder, withRecordTransaction } from '../record/index.js';
 
@@ -274,6 +275,10 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
     return { client };
   }
 
+  /** Where the browser is sent to sign in with Google for one login. */
+  const googleAuthorizeUrl = (record: { googleState: string; nonce: string }): string =>
+    getGoogleIdp().buildAuthorizationUrl({ state: record.googleState, nonce: record.nonce, scope: GOOGLE_SCOPE });
+
   async function startAuthorization(input: StartAuthorizationInput): Promise<StartAuthorizationResult> {
     if ((input.codeChallengeMethod ?? 'S256') !== 'S256') {
       throw new InvalidRequestError('Only the S256 PKCE method is supported');
@@ -291,9 +296,9 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
     // client or for those it names (ADR-0025), otherwise this service's own local-credential IdP
     // (RQ-0002) — so an install with no external IdP is still able to log a human in, rather than
     // failing the browser leg outright. A client with neither genuinely cannot serve an interactive
-    // login, and says so.
+    // login, and says so. A client named to offer both gets a page with Google and the form (below).
     const federated = isGoogleConfigured() && (CONFIG.google.federatedClients.length === 0 || CONFIG.google.federatedClients.includes(client._id));
-    const idpKind: 'google' | 'local' = federated ? 'google' : 'local';
+    let idpKind: 'google' | 'local' | 'both' = federated ? 'google' : 'local';
     if (idpKind === 'local' && !CONFIG.auth.localIdpEnabled) {
       throw new InvalidRequestError('No interactive login is configured on this service');
     }
@@ -307,6 +312,14 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
     const application = await requireApplication(store, client);
     resolveUserAudience(client, application, input.resource);
 
+    // Both ways on one page (maestro ADR-0101 §8): a client named for it, with Google and the local IdP
+    // there, of an application that gives a person one subject whichever they take. The start-up check
+    // refuses a listed client without that; one registered or changed since is served as if not listed.
+    if (CONFIG.google.offerBothClients.includes(client._id) && isGoogleConfigured() && CONFIG.auth.localIdpEnabled) {
+      if (application.accountSubject) idpKind = 'both';
+      else deps.logger?.warn?.({ clientId: client._id }, 'client is named to offer both ways, but its application does not ask for the account id as subject');
+    }
+
     const requestedScope = input.scope ?? [];
     const allowedScopes = new Set(client.scopes ?? []);
     const scope = requestedScope.filter((s) => allowedScopes.has(s));
@@ -314,7 +327,7 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
     const issuedAt = nowFn();
     const googleState = randomToken();
     const nonce = randomToken();
-    const loginToken = idpKind === 'local' ? randomToken() : undefined;
+    const loginToken = idpKind === 'google' ? undefined : randomToken();
     const expiresAt = new Date(issuedAt.getTime() + CONFIG.oauth.authorizationTtlSec * 1000);
 
     await store.authorizations.create({
@@ -336,12 +349,12 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
     });
 
     deps.logger?.info?.({ clientId: client._id, idp: idpKind }, 'started user authorization');
-    if (idpKind === 'local') {
-      return { mode: 'login', loginToken: loginToken as string, clientName: client.name, redirectUri: input.redirectUri, application };
+    if (idpKind === 'google') {
+      return { mode: 'redirect', redirectTo: googleAuthorizeUrl({ googleState, nonce }) };
     }
     return {
-      mode: 'redirect',
-      redirectTo: getGoogleIdp().buildAuthorizationUrl({ state: googleState, nonce, scope: GOOGLE_SCOPE })
+      mode: 'login', loginToken: loginToken as string, clientName: client.name, redirectUri: input.redirectUri, application,
+      ...(idpKind === 'both' ? { googleUrl: googleAuthorizeUrl({ googleState, nonce }) } : {})
     };
   }
 
@@ -351,14 +364,31 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
    * consumes the login nor reveals anything the consumer did not already supply. Null when the login is
    * unknown, expired, or already used.
    */
-  async function getLoginContext(loginToken: string): Promise<{ redirectUri: string; clientName?: string; application?: ApplicationDocument } | null> {
+  async function getLoginContext(loginToken: string): Promise<{ redirectUri: string; clientName?: string; application?: ApplicationDocument; googleUrl?: string } | null> {
     if (!loginToken) return null;
     const record = await pendingByLoginToken(loginToken);
     if (!record?.consumerRedirectUri) return null;
     if (record.expiresAt && record.expiresAt.getTime() < nowFn().getTime()) return null;
     const client = await store.clients.get(record.clientId);
     const application = client?.applicationId ? await store.applications.get(client.applicationId) : null;
-    return { redirectUri: record.consumerRedirectUri, clientName: client?.name, application: application ?? undefined };
+    return {
+      redirectUri: record.consumerRedirectUri, clientName: client?.name, application: application ?? undefined,
+      ...(record.idp === 'both' ? { googleUrl: googleAuthorizeUrl(record) } : {})
+    };
+  }
+
+  /**
+   * The language to refuse a sign-in in, from whatever handle the browser came back with — a login that is
+   * finished or expired included, since that is when it is refused. English when nothing says otherwise.
+   */
+  async function getLoginLanguage(handle: { loginToken?: string; state?: string }): Promise<Language> {
+    const record = handle.loginToken
+      ? await store.authorizations.getByLoginToken(handle.loginToken)
+      : handle.state ? await store.authorizations.getByState(handle.state) : null;
+    if (!record) return 'en';
+    const client = await store.clients.get(record.clientId);
+    const application = client?.applicationId ? await store.applications.get(client.applicationId) : null;
+    return languageOf(application ?? undefined);
   }
 
   /**
@@ -376,7 +406,7 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
     if (!record || record.expiresAt.getTime() < nowFn().getTime()) {
       throw new AccessDeniedError('Login session is invalid or expired');
     }
-    if (record.idp !== 'local') {
+    if (record.idp === 'google') {
       throw new AccessDeniedError('This authorization does not use local login');
     }
     // Re-check at submit: an operator may have disabled the local IdP mid-flight.
@@ -389,7 +419,7 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
     // Single-use: the form handle dies with the login it authorized; a local login's subject IS the user
     // record id. A form submitted twice finds the login no longer pending.
     const code = randomToken();
-    const authenticated = await store.authorizations.authenticate(record, { code, email: user.email, sub: user._id, emailVerified: user.emailVerified === true });
+    const authenticated = await store.authorizations.authenticate(record, { idp: 'local', code, email: user.email, sub: user._id, emailVerified: user.emailVerified === true });
     if (!authenticated) {
       throw new AccessDeniedError('Login session is invalid or expired');
     }
@@ -413,6 +443,10 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
     if (!record || record.expiresAt.getTime() < nowFn().getTime()) {
       throw new AccessDeniedError('Authorization state is invalid or expired');
     }
+    // A login the local form alone answers never went to Google, so nothing comes back for it from there.
+    if (record.idp === 'local') {
+      throw new AccessDeniedError('Authorization state is invalid or expired');
+    }
 
     const appendError = (uri: string): string => {
       const sep = uri.includes('?') ? '&' : '?';
@@ -430,15 +464,17 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
       // failure; `provisionFederatedUser` re-enforces this at exchange as the authoritative gate.
       const registration = CONFIG.auth.registrationMode;
       if (registration !== 'open') {
+        const email = identity.email.trim().toLowerCase();
         const existing = (await store.users.getByIdentity('google', identity.sub))
-          ?? (await store.users.getByEmail(identity.email.trim().toLowerCase()));
+          ?? (await store.users.getByEmail(email))
+          ?? (await store.users.getByNamedGoogleEmail(email));
         if (!existing) {
           throw new AccessDeniedError('Sign-up is not open');
         }
       }
 
       const code = randomToken();
-      const authenticated = await store.authorizations.authenticate(record, { code, email: identity.email, sub: identity.sub, emailVerified: identity.emailVerified });
+      const authenticated = await store.authorizations.authenticate(record, { idp: 'google', code, email: identity.email, sub: identity.sub, emailVerified: identity.emailVerified });
       if (!authenticated) {
         throw new AccessDeniedError('Authorization state is invalid or expired');
       }
@@ -517,14 +553,18 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
       throw new AccessDeniedError('User is not assigned to this application');
     }
 
+    // The email + stable `sub` the IdP asserted (RQ-0001; the user record is a resolution layer behind the
+    // token, ADR-0012) — except where the application asks for the account id as subject (maestro ADR-0101
+    // §7), so that a person is one subject whichever way they signed in. The `prn` claim (ADR-0022) is
+    // additive: the person's maestro principal id, whichever IdP asserted the `sub`.
+    const sub = application.accountSubject ? user._id : record.sub;
+
     return issueUserTokens({
       client,
       audience: resolveUserAudience(client, application, record.resource),
-      // Token claims are unchanged from RQ-0001: the email + stable `sub` the IdP asserted. The user
-      // record is a resolution layer behind the token, never a change to it (ADR-0012). The `prn` claim
-      // (ADR-0022) is additive: the person's maestro principal id, whichever IdP asserted the `sub`.
       email: record.email,
-      sub: record.sub,
+      sub,
+      identity: record.idp === 'google' && sub !== record.sub ? record.sub : undefined,
       prn: await principalClaimFor(user),
       name: user.name,
       scope: record.scope ?? [],
@@ -675,20 +715,29 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
     }
 
     const email = (session.context as { email?: string } | null)?.email ?? undefined;
-    const sub = tokenDoc.subject;
-    if (!sub) {
+    const subject = tokenDoc.subject;
+    if (!subject) {
       throw new InvalidGrantError('Refresh token has no subject');
     }
 
     // A refresh must honour a user disabled/locked since login (RQ-0011 US-3) and re-check the
     // application assignment (ADR-0019) — a suspended/revoked assignment kills further tokens, and the
     // current app-scoped roles are re-read from it.
-    const user = await store.users.getBySubject(sub);
+    const user = await store.users.getBySubject(subject);
     if (!user) {
       throw new InvalidGrantError('User no longer exists');
     }
     assertUserActive(user);
+    // A chain signed in with a Google identity ends when the account no longer holds it. Where `sub` is
+    // that identity the lookup above says so; where it is the account id, the chain's own note does.
+    if (tokenDoc.identity && !(user.identities ?? []).some((i) => i.provider === 'google' && i.subject === tokenDoc.identity)) {
+      throw new InvalidGrantError('The identity this sign-in was made with is no longer linked');
+    }
     const application = await requireApplication(store, client);
+    // An application that asks for the account id gets it at every refresh, on a chain that began with
+    // Google's subject before it asked, too.
+    const sub = application.accountSubject ? user._id : subject;
+    const identity = tokenDoc.identity ?? (sub !== subject ? subject : undefined);
     const assignment = await store.assignments.getActive(user._id, application._id);
     if (!assignment) {
       throw new InvalidGrantError('Access to this application was revoked');
@@ -713,7 +762,8 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
       scope: tokenDoc.scope ?? [],
       roles: assignment.roles ?? [],
       session,
-      resource: tokenDoc.resource
+      resource: tokenDoc.resource,
+      identity
     });
   }
 
@@ -752,11 +802,13 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
   /**
    * Just-in-time provision the user behind a federated login (RQ-0011 US-2/US-4). Resolution order:
    *   1. the identity `(provider, subject)` is already linked → returning user (refresh email + login).
-   *   2. a user with the same email exists → link this identity onto it, but ONLY if the provider
+   *   2. an operator named this address on an account → join the identity to it, on a verified email only,
+   *      and never make a second account (maestro ADR-0101 §7).
+   *   3. a user with the same email exists → link this identity onto it, but ONLY if the provider
    *      vouched the email (`email_verified`); an unverified collision is denied, never merged (US-4).
-   *   3. otherwise → create a new federated-only user (no password) — unless the deployment's
+   *   4. otherwise → create a new federated-only user (no password) — unless the deployment's
    *      registration policy is `invite`/`closed`, which gates JIT creation too (RQ-0013): an
-   *      invitee registers locally with their code first, then Google links via rule 2.
+   *      invitee registers locally with their code first, then Google links via rule 3.
    * Enforces `status`/lockout on an existing account before issuing (US-3). Idempotent under the
    * concurrent-first-login race via the unique identity index.
    */
@@ -778,7 +830,30 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
       return { ...linked, identities, lastLoginAt: now };
     }
 
-    // 2) An account with this email exists — link only on a verified email (account-takeover guard).
+    // 2) An operator named this address on an account — join it there, on a verified email only.
+    const named = await store.users.getByNamedGoogleEmail(emailNorm);
+    if (named) {
+      if (!args.emailVerified) {
+        throw new AccessDeniedError('Cannot link an unverified email to an existing account');
+      }
+      assertUserActive(named);
+      const identity = { provider, subject, email: emailNorm, emailVerified: true, linkedAt: now };
+      try {
+        await store.users.joinNamedGoogleEmail(named, identity, now);
+      } catch (err) {
+        if (!(err instanceof ConditionFailed)) throw err;
+        // Another request joined it a moment ago, or the operator took the name back.
+        const raced = await store.users.getByIdentity(provider, subject);
+        if (!raced) throw new AccessDeniedError('The account this address was named on changed; sign in again');
+        assertUserActive(raced);
+        return raced;
+      }
+      deps.logger?.info?.({ userId: named._id }, 'google identity joined the account its address was named on');
+      const { namedGoogleEmail: _spent, ...joined } = named;
+      return { ...joined, identities: [...(named.identities ?? []), identity], lastLoginAt: now };
+    }
+
+    // 3) An account with this email exists — link only on a verified email (account-takeover guard).
     const byEmail = await store.users.getByEmail(emailNorm);
     if (byEmail) {
       if (!args.emailVerified) {
@@ -790,7 +865,7 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
       return { ...byEmail, identities: [...(byEmail.identities ?? []), identity], lastLoginAt: now };
     }
 
-    // 3) First sighting of this person — create a federated-only user. On an invite-only/closed
+    // 4) First sighting of this person — create a federated-only user. On an invite-only/closed
     //    deployment this is exactly the walk-around ADR-0013 closes: deny instead of provisioning.
     if ((args.registration ?? 'open') !== 'open') {
       throw new AccessDeniedError('Sign-up is not open');
@@ -858,6 +933,8 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
       session?: { _id: string; expiresAt: Date };
       /** The resource the audience came from, persisted so a later refresh re-mints the same `aud`. */
       resource?: string;
+      /** The Google subject the chain was signed in with, where `sub` is not it: persisted for the refresh. */
+      identity?: string;
     }
   ): Promise<UserTokenResponse> {
     if (!args.audience) {
@@ -933,6 +1010,7 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
       resource: args.resource,
       // Kept with the chain, so a refresh knows its resource came from the client's own list.
       resourceBound: isResourceBound(args.client) || undefined,
+      identity: args.identity,
       hashedToken: sha256Hex(refreshTokenValue)
     });
 
@@ -1001,6 +1079,7 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
     startAuthorization,
     completeLocalLogin,
     getLoginContext,
+    getLoginLanguage,
     handleGoogleCallback,
     issueAuthorizationCodeToken,
     issuePasswordToken,

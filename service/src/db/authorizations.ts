@@ -48,10 +48,10 @@ export function authorizations(db: Db) {
      * The IdP established who this is: mint the code, drop the form handle. Conditioned on the login
      * still pending, so two submissions of one form cannot both authenticate it.
      */
-    async authenticate(doc: OAuthAuthorizationDocument, identity: { code: string; email: string; sub: string; emailVerified: boolean }): Promise<boolean> {
+    async authenticate(doc: OAuthAuthorizationDocument, identity: { idp: 'google' | 'local'; code: string; email: string; sub: string; emailVerified: boolean }): Promise<boolean> {
       const tx = new Transaction();
       tx.update(authorizationKey(doc._id), {
-        set: { status: 'authenticated', code: identity.code, email: identity.email, sub: identity.sub, emailVerified: identity.emailVerified },
+        set: { status: 'authenticated', idp: identity.idp, code: identity.code, email: identity.email, sub: identity.sub, emailVerified: identity.emailVerified },
         remove: ['loginToken']
       }, { condition: '#status = :pending', names: { '#status': 'status' }, values: { ':pending': 'pending' }, label: 'authorization' });
       tx.put(uniqueItem(codeKey(identity.code), doc._id, epochSeconds(doc.expiresAt)), { ...NOT_EXISTS, label: 'authorization_code' });

@@ -5,6 +5,7 @@ import { rotateSigningKey, listPublicKeys } from '../utils/key-store.js';
 import { activeSessionsOf, endSessionsInBatches, SessionsCutShort } from './person-sessions.js';
 import { generateInviteCode, inviteCodeDigest, deriveInviteStatus } from './invites.js';
 import { operatorStanding, OPERATOR_GUARD } from './operators.js';
+import { LANGUAGES, type Language } from '../look/words.js';
 import type { Logger } from '../utils/logger.js';
 import type { AppRole, ApplicationDocument, AssignmentDocument, OAuthClientDocument, UserDocument } from '../models/index.js';
 import { ConditionFailed, type Store, type Transaction } from '../db/index.js';
@@ -81,6 +82,10 @@ export interface CreateApplicationInput {
   /** Protected resources this app owns — the RFC 8707 `resource` values its credentials may bind a
    *  token to (ADR-0009 Phase 2), e.g. its MCP endpoint URL. */
   resources?: string[];
+  /** Tokens carry the person's account id as `sub`, however they signed in (maestro ADR-0101 §7). */
+  accountSubject?: boolean;
+  /** The language of its sign-in page's own words; English when absent (maestro ADR-0101 §8). */
+  language?: Language;
 }
 
 /** A credential under an application (ADR-0020) — an OAuth client (web / machine-runtime / CI). */
@@ -108,6 +113,16 @@ export interface CreateUserInput {
   password: string;
 }
 
+/** Who named or took back a Google address, and by which door, as the audit entry names them. */
+export interface GoogleNamingCaller {
+  clientId?: string;
+  subject?: string;
+  /** The maestro principal behind the token, where it names one. */
+  prn?: string;
+  method: string;
+  path: string;
+}
+
 export interface CreateInviteInput {
   applicationId: string;   // the application this invite entitles the redeemer to (ADR-0020, required)
   email?: string;          // optional binding — redemption then requires this address and vouches it
@@ -129,6 +144,16 @@ const INVITE_DEFAULT_TTL_HOURS = 24 * 7;
 
 function newSecret(): string {
   return randomBytes(32).toString('base64url');
+}
+
+function requireBoolean(value: unknown, field: string): boolean {
+  if (typeof value !== 'boolean') throw new AdminServiceError(`${field} must be true or false`, 400, 'invalid_input');
+  return value;
+}
+
+function requireLanguage(value: unknown): Language {
+  if (!LANGUAGES.includes(value as Language)) throw new AdminServiceError(`language must be one of ${LANGUAGES.join(', ')}`, 400, 'invalid_input');
+  return value as Language;
 }
 
 /** The roles a machine credential declares in its `claims.roles` — its seats on maestro's record. */
@@ -328,12 +353,18 @@ export function createAdminService(deps: AdminServiceDependencies) {
     if (!input.name?.trim()) throw new AdminServiceError('name is required', 400, 'invalid_input');
     const roles = normalizeRoleCatalogue(input.roles);
     const resources = normalizeResources(input.resources);
+    const accountSubject = input.accountSubject === undefined ? undefined : requireBoolean(input.accountSubject, 'accountSubject');
+    const language = input.language === undefined || input.language === null ? undefined : requireLanguage(input.language);
     const applicationId = input.id?.trim() || randomUUID();
     // An application id names the application on maestro's record (ADR-0022, `SeatOccupancyChanged`)
     // and must be a body token there; refused here rather than at the first assignment.
     if (!isBodyToken(applicationId)) throw new AdminServiceError(`application id "${applicationId}" must be an identifier (letters, digits, . _ : @ / + = # -), not free text`, 400, 'invalid_input');
     try {
-      await store.applications.create({ _id: applicationId, name: input.name, audience: input.audience, roles, resources }, nowFn());
+      await store.applications.create({
+        _id: applicationId, name: input.name, audience: input.audience, roles, resources,
+        ...(accountSubject !== undefined ? { accountSubject } : {}),
+        ...(language !== undefined ? { language } : {})
+      }, nowFn());
     } catch (err) {
       if (err instanceof ConditionFailed) throw new AdminServiceError(`Application '${applicationId}' already exists`, 409, 'application_exists');
       throw err;
@@ -392,6 +423,37 @@ export function createAdminService(deps: AdminServiceDependencies) {
     return updated.resources ?? [];
   }
 
+  /**
+   * Whether tokens of an application carry the person's account id as `sub` (maestro ADR-0101 §7). Changing
+   * it changes what Google sign-ins are called from the next token on, a refresh of an old chain included.
+   */
+  async function setApplicationAccountSubject(applicationId: string, value: unknown): Promise<boolean> {
+    const accountSubject = requireBoolean(value, 'accountSubject');
+    // Turned off under a client that offers both ways, the service would not start again.
+    if (!accountSubject) {
+      const both = (await store.clients.list(applicationId)).map((c) => c._id).filter((id) => CONFIG.google.offerBothClients.includes(id));
+      if (both.length > 0) {
+        throw new AdminServiceError(
+          `${both.join(', ')} offers Google and a password, which needs the account id as subject. Take it out of GOOGLE_AND_PASSWORD_CLIENTS first.`,
+          409, 'offers_both_ways'
+        );
+      }
+    }
+    const updated = await store.applications.update(applicationId, { accountSubject, updatedAt: nowFn() });
+    if (!updated) throw new AdminServiceError('Application not found', 404, 'application_not_found');
+    deps.logger?.info?.({ applicationId, accountSubject }, 'admin set application account subject');
+    return accountSubject;
+  }
+
+  /** The language of an application's sign-in page (maestro ADR-0101 §8); `null` removes it, which is English. */
+  async function setApplicationLanguage(applicationId: string, value: unknown): Promise<Language | null> {
+    const language = value === null ? null : requireLanguage(value);
+    const updated = await store.applications.update(applicationId, { language: language ?? undefined, updatedAt: nowFn() });
+    if (!updated) throw new AdminServiceError('Application not found', 404, 'application_not_found');
+    deps.logger?.info?.({ applicationId, language }, 'admin set application language');
+    return language;
+  }
+
   // --- Credentials (OAuth clients under an application) ---
 
   /** List credentials — all, or (with applicationId) just one application's. Never exposes secretHash. */
@@ -415,6 +477,13 @@ export function createAdminService(deps: AdminServiceDependencies) {
     if (!application) throw new AdminServiceError('Application not found', 404, 'application_not_found');
 
     const clientId = input.id?.trim() || randomUUID();
+    // A client already named to offer both ways needs one subject per person, or the service does not start.
+    if (CONFIG.google.offerBothClients.includes(clientId) && !application.accountSubject) {
+      throw new AdminServiceError(
+        `${clientId} is named in GOOGLE_AND_PASSWORD_CLIENTS, so its application must have accountSubject set first.`,
+        409, 'offers_both_ways'
+      );
+    }
     const secret = newSecret();
     const recorder = recorderFor(ctx);
     const kind = clientPrincipalKind({ grantTypes: input.grantTypes, claims: input.claims });
@@ -648,6 +717,111 @@ export function createAdminService(deps: AdminServiceDependencies) {
     return { email: normalized, provider: 'google', subject: identity.subject, unlinked: true };
   }
 
+  // --- A Google address named on an account (maestro ADR-0101 §7, US-0575) ---
+
+  function namingEntry(action: string, user: UserDocument, googleEmail: string, caller: GoogleNamingCaller, at: Date) {
+    return {
+      at,
+      principalClientId: caller.clientId,
+      principalSubject: caller.subject,
+      action,
+      method: caller.method,
+      path: caller.path,
+      targetType: 'user',
+      targetId: user._id,
+      status: 200,
+      meta: { ...(caller.prn ? { principal: caller.prn } : {}), email: user.email, googleEmail }
+    };
+  }
+
+  function readEmail(value: unknown, field: string): string {
+    const email = typeof value === 'string' ? value.trim().toLowerCase() : '';
+    if (!EMAIL_RE.test(email)) throw new AdminServiceError(`${field} must be a valid address`, 400, 'invalid_email');
+    return email;
+  }
+
+  /** Why this address cannot be named on this account, or nothing. */
+  async function refuseNaming(user: UserDocument, googleEmail: string): Promise<void> {
+    const owner = await store.users.getByEmail(googleEmail);
+    if (owner) {
+      throw new AdminServiceError(
+        owner._id === user._id
+          ? `${googleEmail} is this account's own address: a verified Google sign-in with it joins the account already`
+          : `${googleEmail} is the address of another account`,
+        409, 'email_taken'
+      );
+    }
+    // No key leads from an identity's address to its account, so the pool is read; naming is rare.
+    const linked = (await store.users.list()).find((u) => (u.identities ?? []).some((i) => i.email === googleEmail));
+    if (linked) {
+      throw new AdminServiceError(
+        linked._id === user._id ? `${googleEmail} is already linked to this account` : `${googleEmail} is a Google identity linked to another person`,
+        409, 'identity_linked'
+      );
+    }
+    const named = await store.users.getByNamedGoogleEmail(googleEmail);
+    if (named && named._id !== user._id) {
+      throw new AdminServiceError(`${googleEmail} is already named on another account`, 409, 'google_email_named');
+    }
+  }
+
+  /**
+   * Name a Google address on a person's account, so that their first sign-in with it joins this account.
+   * One at a time; naming the one already named does nothing. The name and its audit entry are one write.
+   */
+  async function nameGoogleEmail(
+    input: { email: string; googleEmail: string },
+    caller: GoogleNamingCaller = { method: 'ADMIN', path: 'name_google_email' }
+  ): Promise<{ email: string; googleEmail: string }> {
+    const googleEmail = readEmail(input.googleEmail, 'googleEmail');
+    const user = await resolveUserByEmail(readEmail(input.email, 'email'));
+    await refuseNaming(user, googleEmail);
+    if (user.namedGoogleEmail === googleEmail) return { email: user.email, googleEmail };
+    if (user.namedGoogleEmail) {
+      throw new AdminServiceError(
+        `${user.email} already has ${user.namedGoogleEmail} named; take it back first`, 409, 'google_email_already_named'
+      );
+    }
+    const now = nowFn();
+    try {
+      await transact(async (tx) => {
+        store.users.nameGoogleEmail(tx, user._id, googleEmail, now);
+        store.audit.put(tx, namingEntry('user.googleEmail.name', user, googleEmail, caller, now));
+      });
+    } catch (err) {
+      // Changed between the read and the write: the same answers, from the transaction.
+      if (err instanceof ConditionFailed && err.label === 'email') throw new AdminServiceError(`${googleEmail} is the address of an account`, 409, 'email_taken');
+      if (err instanceof ConditionFailed && err.label === 'named_google_email') throw new AdminServiceError(`${googleEmail} is already named on an account`, 409, 'google_email_named');
+      if (err instanceof ConditionFailed) throw new AdminServiceError('The account changed while the address was being named; read it and try again', 409, 'user_changed');
+      throw err;
+    }
+    deps.logger?.info?.({ userId: user._id }, 'admin named a google address');
+    return { email: user.email, googleEmail };
+  }
+
+  /** Take a named address back before it was used. */
+  async function takeBackGoogleEmail(
+    input: { email: string },
+    caller: GoogleNamingCaller = { method: 'ADMIN', path: 'take_back_google_email' }
+  ): Promise<{ email: string; googleEmail: string; takenBack: true }> {
+    const user = await resolveUserByEmail(readEmail(input.email, 'email'));
+    const googleEmail = user.namedGoogleEmail;
+    const none = () => new AdminServiceError(`${user.email} has no Google address named`, 404, 'google_email_not_named');
+    if (!googleEmail) throw none();
+    const now = nowFn();
+    try {
+      await transact(async (tx) => {
+        store.users.takeBackGoogleEmail(tx, user._id, googleEmail, now);
+        store.audit.put(tx, namingEntry('user.googleEmail.takeBack', user, googleEmail, caller, now));
+      });
+    } catch (err) {
+      if (err instanceof ConditionFailed) throw none();
+      throw err;
+    }
+    deps.logger?.info?.({ userId: user._id }, 'admin took back a google address');
+    return { email: user.email, googleEmail, takenBack: true };
+  }
+
   /** Delete a local-credential user (and their assignments). 404 if it does not exist. On the record
    *  (ADR-0022) every seat they held is revoked and the principal is suspended for deletion; the registry
    *  row is retired, never removed, so the archive can still say a human acted. The user, the assignments
@@ -675,7 +849,8 @@ export function createAdminService(deps: AdminServiceDependencies) {
         acts.push({ type: 'PrincipalSuspended', subject: principal.id, body: { reason: 'deleted' } });
         setPrincipalStatus(store, tx, principal.id, 'retired', nowFn());
       }
-      store.users.delete(tx, user);
+      // Read again here, so that an address named a moment ago is released with the account.
+      store.users.delete(tx, (await store.users.get(user._id)) ?? user);
       if (recorder) await recorder.emit(tx, acts, causation);
     });
     deps.logger?.info?.({ email: normalized }, 'admin deleted user');
@@ -1025,10 +1200,10 @@ export function createAdminService(deps: AdminServiceDependencies) {
 
   return {
     listApplications, getApplication, createApplication, deleteApplication, getApplicationRoles, setApplicationRoles,
-    getApplicationResources, setApplicationResources,
+    getApplicationResources, setApplicationResources, setApplicationAccountSubject, setApplicationLanguage,
     listClients, createClient, rotateClientSecret, deleteClient,
     listUsers, createUser, resetUserPassword, setUserStatus, unlockUser, deleteUser,
-    linkUserIdentity, unlinkUserIdentity,
+    linkUserIdentity, unlinkUserIdentity, nameGoogleEmail, takeBackGoogleEmail,
     assignUser, updateAssignment, revokeAssignment, revokeSessions, listApplicationMembers, listUserAssignments,
     createInvite, listInvites, revokeInvite,
     rotateKey, keyStatus, getStats
