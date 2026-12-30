@@ -591,6 +591,14 @@ user by that email has a different id, or if the id belongs to someone else. `np
 the application whose console they sign in to (in a tenant, `maestro`), and every run of the seed puts it back, so
 the operator is never accidentally locked out under global enforcement.
 
+**A person or a pipeline.** The seed's acts are recorded on maestro's record as whoever runs it. By hand that
+is a person (`--as=<email>`, else the file's first user). A pipeline that applies a seed calls `runSeed`
+(`service/scripts/seed.ts`) with `pipeline: <name>` in place of `operatorEmail`, and with
+`record.accountable` set to the deployment's `MAESTRO_ACCOUNTABLE`: its acts are then recorded as the
+pipeline's (a `workload` principal, the same one for the same name), with that person accountable. Without
+such a person, or with one who is not an active person of the realm, the run is refused and writes nothing.
+`npm run seed` itself is always a person's.
+
 Re-running upserts applications (and their catalogues) and their credentials' **structure**, and **leaves
 existing users untouched** (use `npm run manage-users set-password` to change a password). It also leaves
 existing credential **secrets** untouched — the hash is written only on insert (ADR-0021), so a re-seed can

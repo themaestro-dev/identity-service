@@ -2,7 +2,7 @@
 title: "0022: identity-service mints maestro principal ids and emits its lifecycle to the spine"
 summary: "Every user and every machine credential gets a stable maestro principal id (prn-h-… / prn-a-… / prn-w-…) minted here and carried in every token as the `prn` claim. The registry emits PrincipalRegistered, PrincipalSuspended, PrincipalReinstated and SeatOccupancyChanged — and, since the person's name (2026-11-22), PrincipalProfileChanged — as maestro spine envelopes through a transactional outbox, attributed at the act — a human answers for their own act at O0; a machine answers to the deployment's configured accountable human — and a relay carries them into maestro's archive. An application's role is the seat; an assignment is its occupancy. Consumers may stop minting ids of their own."
 status: accepted
-last_updated: 2026-12-16
+last_updated: 2026-12-30
 date: 2026-09-20
 related:
   - ./0019-application-assignments-and-app-roles.md
@@ -16,6 +16,16 @@ related:
   - https://github.com/fps4/maestro/blob/main/docs/governance-model.md
   - https://github.com/fps4/maestro-specs/blob/main/docs/design/decisions/0019-the-outbox-holds-spine-envelopes.md
 ---
+
+> **Amended (2026-12-30), with a pipeline that applies the seed (maestro ADR-0088 §8, story US-0586):** a
+> principal is bound to a user, to a credential, or to a **pipeline**. `runSeed` takes `pipeline: <name>` in
+> place of the operator's email: the pipeline is a `workload`, bound by that name, so the same name is the
+> same principal on every run. It has no credential, signs in nowhere and no token carries it. It is
+> registered by its own run (`PrincipalRegistered`, `source: seed`, once), and its acts, that one included,
+> follow §4's rule for a machine: `acting` the pipeline, `accountable` `MAESTRO_ACCOUNTABLE`, `O4`, from the
+> `operator` seat. The run is refused, with nothing written, where that is unset or is not an active person
+> of the realm. Naming a pipeline proves nothing, as `--as` proves nothing: who may run the seed is who may
+> write the table. Nothing yet suspends or retires such a principal, and a renamed pipeline is a new one.
 
 > **Amended (2026-11-22), with the person's name (maestro ADR-0062 §2, story US-0103):** a fifth type,
 > `PrincipalProfileChanged@1`, body `{ field: name }`, is emitted when a person changes their own name on
@@ -76,7 +86,8 @@ comes, goes, or changes seats.
 A **user** is a `human` principal. A **`client_credentials` credential** is a machine principal: an
 `agent` when it declares `claims.principal_kind: agent` (what an AI runtime's credential already carries
 for maestro-specs), otherwise a `workload`. A user-login credential (`password`, `authorization_code`)
-authenticates people and is not a principal.
+authenticates people and is not a principal. A pipeline that runs the seed is a `workload` too, bound to the
+name it gives (maestro US-0586).
 
 The id is `prn-<h|a|w>-<12 lower-case Crockford base32>` — the spine's grammar, and the same shape
 maestro-specs minted meanwhile so nothing minted there needs rewriting. It is persisted on the record
@@ -104,7 +115,7 @@ that has not yet moved still tells an agent from a human. Nothing about oversigh
 
 | Type | When | Body |
 |---|---|---|
-| `PrincipalRegistered@1` | a user is created (operator, self-service, first Google login, seed); a machine credential is created | `{ kind: human\|agent\|workload, source: local\|google\|client_credentials\|seed, realm }` |
+| `PrincipalRegistered@1` | a user is created (operator, self-service, first Google login, seed); a machine credential is created; a pipeline runs the seed for the first time | `{ kind: human\|agent\|workload, source: local\|google\|client_credentials\|seed, realm }` |
 | `PrincipalSuspended@1` | a user is disabled; a user or a credential is deleted | `{ reason: disabled\|locked\|deleted }` |
 | `PrincipalReinstated@1` | a disabled or locked user is re-enabled or unlocked | `{ reason: enabled\|unlocked }` |
 | `SeatOccupancyChanged@1` | a role is granted to or revoked from a principal on an application | `{ seat, application, change: granted\|revoked, oversight_level }` |
@@ -145,7 +156,9 @@ Every act is attributed at the act, from the actor alone, and copied on:
   the redeemer). It is not the seat whose occupancy changed — that is in the body.
 - The **seed** is an operator's act: `npm run seed -- --as=<email>` names the person (default: the first
   user in the file). If the file introduces them, their own registration — by themselves, `source: seed` —
-  is the run's first event, so a fresh realm's record begins with its operator.
+  is the run's first event, so a fresh realm's record begins with its operator. A pipeline that applies the
+  seed is not an operator: its run is the pipeline's act, answered for by `MAESTRO_ACCOUNTABLE` (maestro
+  US-0586).
 - `consequence_class` is `MAESTRO_CONSEQUENCE_CLASS`, `c1` by default. `correlation_id` is one per
   request (minted at the edge); events of one act chain by `causation_id` to the first of them.
 

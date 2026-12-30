@@ -74,7 +74,8 @@ Terms where identity-service's business language and code diverge, or that a con
 
 - **Principal** (maestro) — anyone or anything that acts and is recorded on maestro's record: a **human**
   (a user), an **agent** (a `client_credentials` credential declaring `claims.principal_kind: agent`) or a
-  **workload** (any other `client_credentials` credential). Its **maestro principal id** — `prn-h-…` /
+  **workload** (any other `client_credentials` credential, or a **pipeline** that applies the seed, known by
+  the name it gives and holding no credential). Its **maestro principal id** — `prn-h-…` /
   `prn-a-…` / `prn-w-…` — is minted here (ADR-0022), kept in the `principals` collection and on the
   user/credential (`principalId`), and carried in every token as `prn`. The only identifier of a person or
   a machine that ever reaches maestro's record; a token `sub`, an email or a client id never does.
