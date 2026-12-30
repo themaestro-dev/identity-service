@@ -16,8 +16,12 @@
  * The person also looks after how they sign in (maestro ADR-0088 §4): `/v1/me/sign-in` says whether they
  * hold a password and which Google identities are linked, `/v1/me/password` changes the password with the
  * current one, and `/v1/me/identities/google/:id` removes a linked identity while another way remains.
+ * `/v1/me/sign-ins` lists where they are signed in on clients that are not a connector's, ends one, or every
+ * one but the token's own (`services/sign-ins.ts`).
+ *
  * Every one of them finds the account from the token and takes no user id. They are counted per address
- * before the token is checked and per person after it (`utils/rate-limit.ts`): a password is guessed here.
+ * before the token is checked and per person after it (`utils/rate-limit.ts`): a password is guessed here,
+ * and listing sign-ins reads every refresh token of the window.
  */
 import express, { type NextFunction, type Request, type Response } from 'express';
 import type { JWTPayload } from 'jose';
@@ -28,6 +32,7 @@ import { CONFIG } from '../config.js';
 import { ActRefused, ensureUserPrincipal, selfContext, type RecordConfig } from '../record/index.js';
 import { createUserService, signInWaysOf, UserServiceError, type UserService } from '../services/users.js';
 import logger from '../utils/logger.js';
+import { createSignInsService, type SignInsCaller } from '../services/sign-ins.js';
 import { createRateLimiter } from '../utils/rate-limit.js';
 
 /** A preferences document is small by design: filters and pins, never data (ADR-0029). */
@@ -43,7 +48,7 @@ export interface MeRouterDependencies {
   record?: RecordConfig;
   /** The user service the name is set through (ADR-0022: an act on a user goes through the service layer). Built from `store` and `record` when absent. */
   users?: Pick<UserService, 'setName'>;
-  /** The ceilings on the routes of how a person signs in. Defaults to `CONFIG.connections.rateLimit`, a person's own calls. */
+  /** The ceilings on the routes of how and where a person signs in. Defaults to `CONFIG.connections.rateLimit`, a person's own calls. */
   rateLimit?: { perIpPerMinute: number; globalPerMinute: number; perPersonPerMinute: number };
 }
 
@@ -67,6 +72,8 @@ export function createMeRouter(deps: MeRouterDependencies) {
    * The person the token names. A local login's `sub` is the user's id; a federated login's is the
    * provider's subject, resolved through the user's linked identity — the same person either way.
    */
+  const signIns = createSignInsService({ store: deps.store, now: deps.now, logger, record: deps.record });
+
   async function caller(req: Request): Promise<Caller | Refusal> {
     const token = bearerToken(req.headers.authorization);
     if (!token) return { refused: true, status: 401, error: 'unauthorized', description: 'Bearer token required' };
@@ -177,6 +184,40 @@ export function createMeRouter(deps: MeRouterDependencies) {
       const ways = await accounts.removeIdentity(await ownContext(user), user._id, req.params.id ?? '', claims.sub);
       res.set('Cache-Control', 'no-store');
       return res.json(ways);
+    } catch (err) { return fail(res, err); }
+  });
+
+  /** Whose sign-ins, and which one the call was made from. */
+  const signInsCaller = (res: Response): SignInsCaller => {
+    const { user, claims } = res.locals.who as Caller;
+    return { user, subject: claims.sub, ...(typeof claims.sid === 'string' ? { sid: claims.sid } : {}) };
+  };
+
+  router.get('/sign-ins', ...own, async (_req: Request, res: Response) => {
+    try {
+      const list = await signIns.listSignIns(signInsCaller(res));
+      res.set('Cache-Control', 'no-store');
+      return res.json({
+        sign_ins: list.map((s) => ({
+          id: s.id, application: s.application, client: s.client, since: s.since, last_refreshed: s.lastRefreshed, current: s.current
+        }))
+      });
+    } catch (err) { return fail(res, err); }
+  });
+
+  router.delete('/sign-ins/:id', ...own, async (req: Request, res: Response) => {
+    try {
+      const r = await signIns.endSignIn(signInsCaller(res), req.params.id ?? '');
+      res.set('Cache-Control', 'no-store');
+      return res.json({ ended: r.ended, access_token_lifetime_minutes: r.accessTokenLifetimeMinutes, message: r.message });
+    } catch (err) { return fail(res, err); }
+  });
+
+  router.post('/sign-ins/end-others', ...own, async (_req: Request, res: Response) => {
+    try {
+      const r = await signIns.endOtherSignIns(signInsCaller(res));
+      res.set('Cache-Control', 'no-store');
+      return res.json({ ended: r.ended, access_token_lifetime_minutes: r.accessTokenLifetimeMinutes, message: r.message });
     } catch (err) { return fail(res, err); }
   });
 

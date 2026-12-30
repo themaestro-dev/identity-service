@@ -144,6 +144,29 @@ export interface SignInWays {
   identities: Array<{ id: string; provider: 'google'; email: string | null }>;
 }
 
+/** An active sign-in of the person's on a client that is not a connector client (US-0414). */
+export interface SignIn {
+  /** Opaque: what `endSignIn` takes. */
+  id: string;
+  /** The application's name, or null where it is gone. */
+  application: string | null;
+  /** The client's name. */
+  client: string;
+  /** When it began, ISO 8601. */
+  since: string;
+  /** When it was last refreshed, or when it began where it never was. */
+  lastRefreshed: string;
+  /** Whether it is the one the token given came from. */
+  current: boolean;
+}
+
+export interface EndSignInsResult {
+  ended: number;
+  /** A token already issued is not recalled; this is how long one can still be good, at most. */
+  accessTokenLifetimeMinutes: number;
+  message: string;
+}
+
 /**
  * How the sign-in and set-password pages look for one application's clients (maestro ADR-0088 §3,
  * US-0415). Every field is optional. The service checks each write and each preview and refuses one that
@@ -437,6 +460,43 @@ export class ComponentAuthClient {
       `${this.baseUrl}/v1/me/identities/google/${encodeURIComponent(identityId)}`,
       { method: 'DELETE', headers: this.bearer(token), skipDefaultAuth: true }
     );
+  }
+
+  /**
+   * Where the person is signed in (maestro ADR-0088 §4, US-0414): their active sign-ins on every client of
+   * the realm that is not a connector client, oldest first. A connector's are `listConnections`'. `token` is
+   * the person's own access token, from any application. `GET /v1/me/sign-ins`.
+   */
+  async listSignIns(token: string): Promise<SignIn[]> {
+    const response = await this.request<{ sign_ins: Array<Omit<SignIn, 'lastRefreshed'> & { last_refreshed: string }> }>(
+      `${this.baseUrl}/v1/me/sign-ins`,
+      { method: 'GET', headers: this.bearer(token), skipDefaultAuth: true }
+    );
+    return response.sign_ins.map(({ last_refreshed, ...rest }) => ({ ...rest, lastRefreshed: last_refreshed }));
+  }
+
+  /**
+   * End one of the person's listed sign-ins, the current one included: no refresh on it succeeds after.
+   * `DELETE /v1/me/sign-ins/{id}`. 404 for an id that is not one of theirs.
+   */
+  async endSignIn(token: string, id: string): Promise<EndSignInsResult> {
+    if (!id) throw new Error('id is required to end a sign-in');
+    return this.ended(`${this.baseUrl}/v1/me/sign-ins/${encodeURIComponent(id)}`, 'DELETE', token);
+  }
+
+  /**
+   * End every listed sign-in but the one `token` came from. `POST /v1/me/sign-ins/end-others`. 409
+   * `no_current_sign_in` for a token that names no sign-in (one issued before tokens carried `sid`).
+   */
+  async endOtherSignIns(token: string): Promise<EndSignInsResult> {
+    return this.ended(`${this.baseUrl}/v1/me/sign-ins/end-others`, 'POST', token);
+  }
+
+  private async ended(url: string, method: string, token: string): Promise<EndSignInsResult> {
+    const response = await this.request<{ ended: number; access_token_lifetime_minutes: number; message: string }>(
+      url, { method, headers: this.bearer(token), skipDefaultAuth: true }
+    );
+    return { ended: response.ended, accessTokenLifetimeMinutes: response.access_token_lifetime_minutes, message: response.message };
   }
 
   /**

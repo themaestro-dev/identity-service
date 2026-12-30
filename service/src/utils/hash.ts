@@ -11,6 +11,15 @@ export function sha256Hex(value: string): string {
   return createHash('sha256').update(value).digest('hex');
 }
 
+/**
+ * What a sign-in is called outside this service: the `sid` of its user tokens, and its id where its person
+ * lists and ends their sign-ins (US-0414). Derived, so the session's own key, which this service finds it
+ * by, stays inside it.
+ */
+export function sessionHandle(sessionId: string): string {
+  return sha256Hex(`sid:${sessionId}`).slice(0, 32);
+}
+
 export function hashSecret(secret: string): string {
   const salt = randomBytes(16);
   const derived = scryptSync(secret, salt, SCRYPT_KEY_LEN);

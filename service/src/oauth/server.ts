@@ -27,7 +27,7 @@ import {
   AccessDeniedError,
   InvalidTargetError
 } from './errors.js';
-import { verifySecret, sha256Hex } from '../utils/hash.js';
+import { verifySecret, sha256Hex, sessionHandle } from '../utils/hash.js';
 import { getActiveKeyPair } from '../utils/key-store.js';
 import { verifyPkceS256 } from './pkce.js';
 import { createGoogleIdp, type GoogleIdp } from './google.js';
@@ -964,6 +964,7 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
       jti,
       audience: args.audience,
       clientId: args.client._id,
+      sessionId,
       resourceBound: isResourceBound(args.client),
       email: args.email,
       sub: args.sub,
@@ -1031,6 +1032,8 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
     jti: string;
     audience: string;
     clientId: string;
+    /** The sign-in the token comes from: its `sid` claim names it (`sessionHandle`). */
+    sessionId: string;
     /** The client holds `resources`: its token is good at the resource it names and nowhere else, this
      *  service's own routes included (`core/own-token.ts` refuses a token that carries the claim). */
     resourceBound?: boolean;
@@ -1046,7 +1049,7 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
     const keyPair = await getActiveKeyPair();
     const privateKey = await importPKCS8(keyPair.privateKeyPem, 'RS256');
 
-    const payload: Record<string, unknown> = { azp: args.clientId };
+    const payload: Record<string, unknown> = { azp: args.clientId, sid: sessionHandle(args.sessionId) };
     if (args.resourceBound) payload.resource_bound = true;
     if (args.email) payload.email = args.email;
     if (args.name) payload.name = args.name;

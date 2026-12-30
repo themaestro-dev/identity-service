@@ -43,7 +43,7 @@ export function tokens(db: Db) {
 
     /**
      * The sessions refresh tokens issued since a moment belong to, for a person's subjects and optionally
-     * one client: a query of the refresh partition of `gsi2` (every refresh token issued in the window, the
+     * one client, each with when the latest of those was issued (its last refresh, or its sign-in): a query of the refresh partition of `gsi2` (every refresh token issued in the window, the
      * filter applied after the read). It finds an OAuth session made before sessions carried their client,
      * which `sessions.listByPerson` cannot. COST: it reads every refresh token the deployment issued inside
      * the window (not only the person's), on every call. REMOVAL: no session without a `clientId` can still be
@@ -51,7 +51,7 @@ export function tokens(db: Db) {
      * release that began recording it was deployed; after that date this finds nothing the index does not,
      * and it and its call in `services/admin.ts` can go (tracked in the US-0382 pull request, "Follow-up").
      */
-    async sessionsOfPersonSince(since: Date, subjects: string[], clientId?: string): Promise<Array<{ sessionId: string; clientId: string }>> {
+    async sessionsOfPersonSince(since: Date, subjects: string[], clientId?: string): Promise<Array<{ sessionId: string; clientId: string; lastIssuedAt: Date }>> {
       if (subjects.length === 0) return [];
       const values: Record<string, unknown> = { ':pk': byType('refresh'), ':since': since.toISOString() };
       subjects.forEach((s, i) => { values[`:s${i}`] = s; });
@@ -61,9 +61,10 @@ export function tokens(db: Db) {
         filter: `#subject IN (${subjects.map((_, i) => `:s${i}`).join(', ')})${clientId ? ' AND #clientId = :client' : ''}`,
         names: { '#subject': 'subject', ...(clientId ? { '#clientId': 'clientId' } : {}) }, values
       });
-      const seen = new Map<string, string>();
-      for (const row of rows) if (row.sessionId) seen.set(row.sessionId, row.clientId);
-      return [...seen].map(([sessionId, client]) => ({ sessionId, clientId: client }));
+      // The index is in order of issue, so a session's last row is its latest.
+      const seen = new Map<string, { clientId: string; lastIssuedAt: Date }>();
+      for (const row of rows) if (row.sessionId) seen.set(row.sessionId, { clientId: row.clientId, lastIssuedAt: row.issuedAt });
+      return [...seen].map(([sessionId, latest]) => ({ sessionId, ...latest }));
     },
 
     setStatus: (id: string, status: OAuthTokenDocument['status']) => updateItem<OAuthTokenDocument>(db, tokenKey(id), { set: { status } }),
