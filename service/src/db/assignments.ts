@@ -34,8 +34,9 @@ export function assignments(db: Db) {
 
     /**
      * The same members, read consistently from the table: what a refusal rests on cannot come from the
-     * index, which may not yet show the last write. It reads every assignment of the realm, so it is for an
-     * administrator's rare act, never for a sign-in.
+     * index, which may not yet show the last write. It reads every assignment of the realm, so it is for a
+     * rare act: an administrator's, and the first sign-in of somebody new to an application with a sign-up
+     * policy, whose places in all are counted here (maestro ADR-0101 §3). Never an ordinary sign-in.
      */
     listByApplicationConsistently: (applicationId: string) => queryAll<AssignmentDocument>(db, {
       keyCondition: '#pk = :pk', filter: '#applicationId = :applicationId',
@@ -56,6 +57,17 @@ export function assignments(db: Db) {
         gsi1sk: doc.userId,
         ...(toAttributes(doc) as object)
       }, { label: 'assignment' });
+    },
+
+    /** A new assignment only: `ConditionFailed('assignment')` where the person has one, suspended included. */
+    create(tx: Transaction, doc: AssignmentDocument): void {
+      tx.put({
+        ...assignmentKey(doc.userId, doc.applicationId),
+        kind: KIND,
+        gsi1pk: byApplication(doc.applicationId),
+        gsi1sk: doc.userId,
+        ...(toAttributes(doc) as object)
+      }, { condition: 'attribute_not_exists(#pk)', names: { '#pk': 'pk' }, label: 'assignment' });
     },
 
     delete(tx: Transaction, userId: string, applicationId: string): void {

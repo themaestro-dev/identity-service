@@ -1,5 +1,6 @@
 import dotenv from 'dotenv';
 import { parseRealmLook } from './look/rules.js';
+import { parseTimeZone } from './services/signup-rules.js';
 
 dotenv.config();
 
@@ -153,6 +154,11 @@ export const CONFIG = {
       globalPerMinute: toNumber(process.env.PRINCIPAL_EMAIL_REQUESTS_GLOBAL_PER_MINUTE, 600),
       perClientPerMinute: toNumber(process.env.PRINCIPAL_EMAIL_REQUESTS_PER_CLIENT_PER_MINUTE, 30)
     }
+  },
+  // Sign-up by policy (maestro ADR-0101, US-0577): a week of places begins on Monday 00:00 in the realm's
+  // time zone, and refusals are counted by its day.
+  signup: {
+    timeZone: parseTimeZone(process.env.REALM_TIME_ZONE)
   },
   // `GET /v1/me/connections` and `DELETE /v1/me/connections/{clientId}` (maestro US-0403): a person's own
   // calls. Each reads the older-sessions path, which reads every refresh token issued in the refresh

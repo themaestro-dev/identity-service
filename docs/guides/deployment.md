@@ -80,6 +80,8 @@ whoever holds a role that may write it (below).
 - `GOOGLE_FEDERATED_CLIENTS` — **optional**, comma-separated client ids whose browser login goes to Google;
   the others keep the local form ([ADR-0025](../design/decisions/0025-google-can-federate-one-client-at-a-time.md)).
   Empty means every client's, as before. The password grant is unaffected either way.
+- `REALM_TIME_ZONE` — **optional**, an IANA name (default `UTC`): where a [sign-up policy](tenant-config.md#sign-up-by-policy)'s
+  week begins. A deployment with a policy sets it.
 - `GOOGLE_AND_PASSWORD_CLIENTS` — **optional**, comma-separated client ids whose sign-in page offers Google
   first and a password beside it ([tenant config](tenant-config.md#google-and-a-password-on-one-page)). A
   client named here gets both whatever `GOOGLE_FEDERATED_CLIENTS` says of it. Its application must have

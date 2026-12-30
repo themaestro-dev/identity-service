@@ -53,6 +53,7 @@ What used to live on a per-tenant `oauth` block is now deployment configuration.
 | — (new) | `ADMIN_API_REQUESTS_PER_MINUTE` / `ADMIN_API_REQUESTS_GLOBAL_PER_MINUTE` | Abuse guard on the **management plane** (`/admin/v1` and the MCP HTTP endpoint): per client IP (default 300) and deployment-wide (default 3000). Over budget returns `429 slow_down` with `Retry-After`. It runs **before** the admin-token check, so it bounds the RS256 verification an unauthenticated flood would otherwise buy for free; it is a spend guard, not an authorization control. |
 | — (new) | `ADMIN_OPERATOR_CLIENTS` | The clients whose person's tokens carry **operator** authority on the management plane. **Set it**: see [Naming the clients an operator signs in with](#naming-the-clients-an-operator-signs-in-with). |
 | — (new) | `PRINCIPAL_EMAIL_REQUESTS_PER_IP_PER_MINUTE` / `…_GLOBAL_PER_MINUTE` / `…_PER_CLIENT_PER_MINUTE` | Abuse guard on [`GET /principals/{prn}/email`](../reference/api.md#get-principalsprnemail--a-persons-email-for-a-service-granted-it): per client IP (default 60) and deployment-wide (default 600) before the token check, and per client (default 30) after it. |
+| — (new) | `REALM_TIME_ZONE` | The IANA time zone (e.g. `Europe/Amsterdam`) a [sign-up policy](#sign-up-by-policy)'s week begins in, on Monday 00:00, and whose days its refusals are counted by. Default `UTC`; a name nobody knows stops the start. |
 | — (new) | `PRINCIPAL_EMAIL_AUDIENCE` | The audience a token must carry to read `GET /principals/{prn}/email`; default `<AUTH_JWT_ISSUER>/principals`. A token of any other audience is refused `403`. |
 
 The Google app credentials and the issuer are service-level, **never** per-consumer:
@@ -316,7 +317,8 @@ If `iss` / `aud` / the JWKS URL do not line up exactly, maestro rejects the toke
 
 ### Federated users are provisioned on first login (RQ-0011)
 
-The first time a person completes Google login, identity-service **just-in-time provisions** them as a
+The first time a person completes Google login on an `open` realm, or signs up [by policy](#sign-up-by-policy),
+identity-service **just-in-time provisions** them, as they come back from Google, as a
 manageable user record (visible on the maestro console's Identity pages and `/admin/v1`, assignable a role, disable-able) and links
 the Google identity to it — no pre-registration needed. Subsequent logins reuse that record. If a user
 with the **same email already exists** in the deployment (e.g. a local-password account), the Google
@@ -425,12 +427,41 @@ on the register call; an email-bound redemption also marks the address verified 
 
 Two behaviours to plan for on non-`open` deployments:
 
-- **Google-first sign-in is denied for new people** — a federated login only succeeds for an existing
+- **Google-first sign-in is denied for new people** (except at a client that
+  [signs people up by policy](#sign-up-by-policy)) — a federated login only succeeds for an existing
   user; a new Google identity is redirected back with `error=access_denied`. The invitee registers
   locally with their code first; their Google account then auto-links on the verified matching email at
   next login (ADR-0012). Point your login UI's "sign up" path at the invite form.
 - Invites are **runtime operational data** — minted via the admin plane, audited (`invite.create` /
   `invite.redeem` / `invite.revoke`), and never part of the seed file.
+
+## Sign-up by policy
+
+An application may take in new people itself, within limits, instead of by invitation (maestro ADR-0101;
+[how it behaves](../reference/api.md#sign-up-by-policy)). The seed gives the **first values**:
+
+```yaml
+applications:
+  - id: demo
+    name: Demo
+    audience: demo-workspace
+    accountSubject: true
+    language: nl
+    roles: [{ key: member }]
+    signupPolicy:
+      perWeek: 25
+      total: 200
+      paused: true          # open it when you are ready, on the management plane
+      role: member
+      clientId: demo-web    # a client of this application that signs in with Google
+    credentials:
+      - { id: demo-web, grantTypes: [authorization_code], redirectUris: [https://app.example.com/callback], isConfidential: false }
+```
+
+A run of the seed writes `signupPolicy` only where the application has **none**, so a deploy never puts back a
+number or lifts a pause; change it on the management plane (`PUT /admin/v1/applications/{id}/signup-policy`, or
+the MCP tool `set_signup_policy`). Settle [`accountSubject`](#one-subject-for-google-and-a-password-maestro-adr-0101-7)
+and its warning first, publish the Google app for everyone, and set `REALM_TIME_ZONE`.
 
 ## Application role catalogues & assignments (ADR-0019)
 

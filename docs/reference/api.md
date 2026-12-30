@@ -111,8 +111,8 @@ The `access_token` is an RS256 JWT carrying **`email`**, the stable Google **`su
 `sub` claim), **`iss`**, the consumer-bound **`aud`** (the application's `audience`, or the credential's
 override — ADR-0020), and **`exp`** + `iat` — verifiable via [`/.well-known/jwks.json`](#get-well-knownjwksjson).
 
-On first login the person is **just-in-time provisioned** as a manageable user record and the Google
-identity is linked to it; a subsequent login with a verified email that matches an existing account
+On first login, as they come back from Google, the person is **just-in-time provisioned** as a manageable user
+record (on an `open` realm, or [by policy](#sign-up-by-policy)) and the Google identity is linked to it; a subsequent login with a verified email that matches an existing account
 links onto that account rather than creating a duplicate (RQ-0011). This is issuer-internal — the token
 claims above are **unchanged**. Because provisioning yields a real user, a `disabled`/`locked` status
 and the user's app assignment now apply to Google logins exactly as to password logins.
@@ -132,7 +132,8 @@ account, and with this setting the same `sub`: they and that person are one pers
 have registered another's address:
 
 - registration `open` (`AUTH_REGISTRATION_MODE`): anyone. They get tokens once the account is assigned to the
-  application;
+  application, and under a [sign-up policy](#sign-up-by-policy) the person's own first Google sign-in is what
+  assigns it;
 - `invite`: the holder of an invite not bound to an email address, assigned at once by the invite. An invite
   bound to an address admits only that address;
 - `closed`: nobody registers; only accounts an operator or the seed made, or ones registered while the realm
@@ -153,7 +154,7 @@ gate resolves the credential → its **application** and requires an **active
 [assignment](#admin-v1-management-plane)** for `(user, application)`, else `access_denied` ("user is not
 assigned to this application"). JIT-provisioning a Google user creates the identity but **not** an
 assignment — a new person with no assignment authenticates but is refused a token until one is granted (by an
-operator or an invite). This is a hard, global gate; machine (`client_credentials`) tokens have no user and
+operator or an invite, or in the same step by a [sign-up policy](#sign-up-by-policy)). This is a hard, global gate; machine (`client_credentials`) tokens have no user and
 are unaffected.
 
 The token carries a **`roles`** claim — a JSON array of the user's **app-scoped** roles *in this
@@ -355,6 +356,75 @@ client's registered redirect origin.
 
 ---
 
+## Sign-up by policy
+
+An application with a **sign-up policy** takes in new people itself: the first Google sign-in is the sign-up
+(maestro ADR-0101). Without a policy it is by invitation, and nothing here applies.
+
+```yaml
+signupPolicy:
+  perWeek: 25          # places in a week, from Monday 00:00 in the realm's time zone (REALM_TIME_ZONE)
+  total: 200           # places in all: everyone with access to the application, however they came
+  paused: false        # true: nobody new gets in
+  role: learner        # the role of the catalogue a new person gets; never one that operates the realm
+  clientId: demo-web   # the one client that signs new people up; never a resource-bound one
+  messages:            # optional, each at most 200 characters on one line
+    weekFull: …
+    full: …
+    paused: …
+```
+
+**Where it applies.** A person who comes back from Google to the policy's `clientId` with no assignment on the
+application gets the account (or uses the one they have in the realm), an active assignment with the policy's
+`role`, and the place, in one transaction, and is sent on with a code as anybody is. It applies whatever
+`AUTH_REGISTRATION_MODE` says. At every other client of the application, and at any application without a
+policy, the policy signs nobody up, and at a client of an application with one, nobody new to the realm gets an
+account. Passwords never sign anyone up.
+
+- The address must be one **Google verified**; an unverified one signs up nowhere.
+- Somebody with an assignment on the application, suspended included, takes no place. A disabled or locked
+  account stays refused. Somebody whose assignment was removed may sign up again, and takes a place again.
+- **An account that is already in the realm** is found as any Google sign-in finds it: by the linked identity,
+  else by a [named Google address](#the-subject), else by the same verified address. The policy then gives that
+  account the role. The account's own address need not have been verified
+  ([the warning](#the-subject) on `accountSubject`): without a policy an operator had to assign the role; with
+  one, the Google sign-in does.
+- The week's count holds the people who signed themselves up since Monday; a deleted account does not give its
+  place back. The limit in all counts every active assignment, whoever made it, a disabled account's included.
+  An operator may assign past it.
+
+**A refusal** is checked in the order paused, full in all, week full. The browser gets a page (`403`) in the
+application's [look](#an-applications-look) and [language](#language): the reason (the policy's message, else
+the service's own sentence), that no account was made and nothing was kept, and a link back to the
+application's `redirect_uri` with
+
+```
+error=access_denied&error_description=signup_week_full | signup_full | signup_paused&state=<yours>
+```
+
+Nothing about a refused person is written or logged; the only trace is one more on the count of that day and
+reason.
+
+**The record.** A sign-up writes `PrincipalRegistered` (a new account) and `SeatOccupancyChanged` to the
+outbox, and one audit entry: `action` `signup`, `targetId` the account, `meta.application` and `meta.role`.
+No name, address or Google subject is in either.
+
+**Who reads and writes it.** Only the realm's operator, as for [a look](#an-applications-look): a person's token
+with an operator role, issued to a client named in `ADMIN_OPERATOR_CLIENTS`. A client-credentials token gets
+`403`, whatever its scopes. The application's other reads do not carry the policy.
+
+| Method & path | What |
+|---|---|
+| `GET /admin/v1/applications/{id}/signup-policy` | `{ "policy": {…} \| null, "timeZone", "week": { "from", "signups" }, "members", "refusals": { "week_full", "full", "paused" } }`: the policy, this week's Monday and sign-ups, everyone with access, and this week's refusals by reason. |
+| `PUT /admin/v1/applications/{id}/signup-policy` | Body `{ "policy": {…} }` replaces it whole, every number and `paused` said. It holds from the next sign-in. Audited `application.setSignupPolicy` with `meta.before` and `meta.after`. |
+
+A write is refused `400 invalid_signup_policy`, naming the `field`. There is no removal: `paused: true` closes
+an application. The role a policy gives cannot be dropped from the catalogue (`409 role_in_signup_policy`).
+The MCP tools `get_signup_policy` and `set_signup_policy` are the same two acts, for an operator only. A
+[seed](../guides/tenant-config.md#sign-up-by-policy) writes a policy's first values only.
+
+---
+
 ## `GET /oauth2/callback`
 
 Where Google redirects back after authentication. The service exchanges Google's `code`, verifies
@@ -385,7 +455,7 @@ Gated by the deployment's **registration mode** (`AUTH_REGISTRATION_MODE`, RQ-00
 anyone may register, as before), `invite` (a valid operator-issued invite code is required), or
 `closed` (no self-registration). Modes other than `open` also stop federated (Google) logins from
 JIT-provisioning **new** users — the browser is redirected back with `error=access_denied`; existing
-users log in unchanged.
+users log in unchanged. The exception is the client a [sign-up policy](#sign-up-by-policy) names.
 
 ### Request Body
 
@@ -854,6 +924,8 @@ signing keys, and statistics. Mounted at `/admin/v1` (override with `ADMIN_API_B
 | `PUT /applications/{id}/resources` | `admin:clients` | Replace it (`{ resources: string[] }`). Each entry must be an absolute, fragment-free URI — a `resource` indicator is exact-string-matched, so anything else could never match what a client sends and is refused `400 invalid_input`. |
 | `PUT /applications/{id}/account-subject` | `admin:clients` | Set whether its tokens carry the person's account id as [the subject](#the-subject): `{ accountSubject: true \| false }`; `GET /applications/{id}` shows it. Changing it changes what a Google sign-in is called from the next token on. **Before turning it on, read [the warning](#the-subject)**: whoever registered a person's address first shares their subject. Turning it off is `409 offers_both_ways` while a client of the application is in `GOOGLE_AND_PASSWORD_CLIENTS`, as is registering such a client under an application without it. |
 | `PUT /applications/{id}/language` | `admin:clients` | Set the [language](#language) of its sign-in page: `{ language: "en" \| "nl" \| null }`; `null` removes it. |
+| `GET /applications/{id}/signup-policy` | `admin:clients`, **operator only** | The [sign-up policy](#sign-up-by-policy) with what it has counted. |
+| `PUT /applications/{id}/signup-policy` | `admin:clients`, **operator only** | Replace it (`{ policy }`). |
 | `GET /applications/{id}/members` | `admin:clients` | List the users assigned to this application and their app-scoped roles (ADR-0019). |
 | `GET /applications/{id}/credentials` | `admin:clients` | List the OAuth-client **credentials** under this application (ADR-0020). |
 | `GET /applications/{id}/look` | `admin:clients` | Read the application's look on the sign-in pages: [an application's look](#an-applications-look). |

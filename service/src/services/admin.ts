@@ -335,17 +335,18 @@ export function createAdminService(deps: AdminServiceDependencies) {
 
   // --- Applications (ADR-0020): the product-level registration ---
 
-  /** An application without its look, which has a read of its own (services/looks.ts): a logo is bulk. */
-  const withoutLook = ({ look: _look, ...rest }: ApplicationDocument) => rest;
+  /** An application without its look, which has a read of its own (services/looks.ts): a logo is bulk. And
+   *  without its sign-up policy, which only the operator reads (services/signup-policy.ts). */
+  const registration = ({ look: _look, signupPolicy: _policy, ...rest }: ApplicationDocument) => rest;
 
   async function listApplications() {
-    return (await store.applications.list()).map(withoutLook);
+    return (await store.applications.list()).map(registration);
   }
 
   async function getApplication(id: string) {
     const app = await store.applications.get(id);
     if (!app) throw new AdminServiceError('Application not found', 404, 'application_not_found');
-    return withoutLook(app);
+    return registration(app);
   }
 
   /** Create an application. */
@@ -401,6 +402,10 @@ export function createAdminService(deps: AdminServiceDependencies) {
   async function setApplicationRoles(applicationId: string, roles: AppRole[]): Promise<AppRole[]> {
     const catalogue = normalizeRoleCatalogue(roles);
     await refuseHeldRoleRemoval(await getApplication(applicationId), catalogue);
+    const signedUpTo = (await store.applications.get(applicationId))?.signupPolicy?.role;
+    if (signedUpTo && !catalogue.some((r) => r.key === signedUpTo)) {
+      throw new AdminServiceError(`The catalogue was not saved: role "${signedUpTo}" is the one the sign-up policy gives a new person. Change the policy first.`, 409, 'role_in_signup_policy');
+    }
     const updated = await store.applications.update(applicationId, { roles: catalogue, updatedAt: nowFn() });
     if (!updated) throw new AdminServiceError('Application not found', 404, 'application_not_found');
     deps.logger?.info?.({ applicationId, roles: catalogue.length }, 'admin set application role catalogue');

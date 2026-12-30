@@ -30,6 +30,32 @@ const NOT_EXISTS = { condition: 'attribute_not_exists(#pk)', names: { '#pk': 'pk
 const claimedBy = (id: string) => ({ condition: '#ref = :ref', names: { '#ref': 'ref' }, values: { ':ref': id } });
 /** The account still names the address the caller read. */
 const stillNames = (email: string) => ({ condition: '#named = :named', names: { '#named': 'namedGoogleEmail' }, values: { ':named': email } });
+/** The account is there and nobody disabled it since it was read. */
+const NOT_DISABLED = { condition: '#status <> :disabled', names: { '#status': 'status' }, values: { ':disabled': 'disabled' } };
+
+/** An identity claimed for the account and appended to what the caller read of it. */
+function addIdentity(tx: Transaction, user: UserDocument, identity: FederatedIdentity, now: Date): void {
+  tx.put(uniqueItem(identityKey(identity.provider, identity.subject), user._id), { ...NOT_EXISTS, label: 'identity' });
+  tx.update(userKey(user._id), { set: { identities: toAttributes([...(user.identities ?? []), identity]), lastLoginAt: now, updatedAt: now } }, {
+    ...NOT_DISABLED, label: 'user'
+  });
+}
+
+/** The identity of a named address joins the account, and the name is spent. */
+function joinNamed(tx: Transaction, user: UserDocument, identity: FederatedIdentity, now: Date): void {
+  const email = user.namedGoogleEmail!;
+  tx.put(uniqueItem(identityKey(identity.provider, identity.subject), user._id), { ...NOT_EXISTS, label: 'identity' });
+  tx.delete(namedGoogleKey(email), { ...claimedBy(user._id), label: 'named_google_email' });
+  tx.update(userKey(user._id), {
+    set: { identities: toAttributes([...(user.identities ?? []), identity]), lastLoginAt: now, updatedAt: now },
+    remove: ['namedGoogleEmail']
+  }, {
+    condition: `${stillNames(email).condition} AND ${NOT_DISABLED.condition}`,
+    names: { ...stillNames(email).names, ...NOT_DISABLED.names },
+    values: { ...stillNames(email).values, ...NOT_DISABLED.values },
+    label: 'user'
+  });
+}
 
 export function users(db: Db) {
   const item = (doc: UserDocument) => {
@@ -133,11 +159,19 @@ export function users(db: Db) {
      */
     async linkIdentity(user: UserDocument, identity: FederatedIdentity, now: Date): Promise<void> {
       const tx = new Transaction();
-      tx.put(uniqueItem(identityKey(identity.provider, identity.subject), user._id), { ...NOT_EXISTS, label: 'identity' });
-      tx.update(userKey(user._id), { set: { identities: toAttributes([...(user.identities ?? []), identity]), lastLoginAt: now, updatedAt: now } }, {
-        condition: 'attribute_exists(#pk)', names: { '#pk': 'pk' }, label: 'user'
-      });
+      addIdentity(tx, user, identity, now);
       await commit(db, tx);
+    },
+
+    /** The same, inside the act's transaction. */
+    addIdentity,
+
+    /** The same as `joinNamedGoogleEmail`, inside the act's transaction. */
+    joinNamed,
+
+    /** Inside the act's transaction, for one that writes nothing on the account: it is still there and not disabled. */
+    checkNotDisabled(tx: Transaction, id: string): void {
+      tx.check(userKey(id), { ...NOT_DISABLED, condition: `attribute_exists(#pk) AND ${NOT_DISABLED.condition}`, names: { '#pk': 'pk', ...NOT_DISABLED.names }, label: 'user' });
     },
 
     /** Replace a user's identities with the given list (and set what else changed), releasing what was dropped. */
@@ -177,14 +211,8 @@ export function users(db: Db) {
      * transaction. A name taken back, or an identity claimed, a moment ago is a `ConditionFailed`.
      */
     async joinNamedGoogleEmail(user: UserDocument, identity: FederatedIdentity, now: Date): Promise<void> {
-      const email = user.namedGoogleEmail!;
       const tx = new Transaction();
-      tx.put(uniqueItem(identityKey(identity.provider, identity.subject), user._id), { ...NOT_EXISTS, label: 'identity' });
-      tx.delete(namedGoogleKey(email), { ...claimedBy(user._id), label: 'named_google_email' });
-      tx.update(userKey(user._id), {
-        set: { identities: toAttributes([...(user.identities ?? []), identity]), lastLoginAt: now, updatedAt: now },
-        remove: ['namedGoogleEmail']
-      }, { ...stillNames(email), label: 'user' });
+      joinNamed(tx, user, identity, now);
       await commit(db, tx);
     },
 

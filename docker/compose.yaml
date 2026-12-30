@@ -88,6 +88,8 @@ services:
       REALM_DISPLAY_NAME: ${REALM_DISPLAY_NAME:-}
       REALM_ACCENT: ${REALM_ACCENT:-}
       REALM_LOGO_SVG: ${REALM_LOGO_SVG:-}
+      # The time zone a sign-up policy's week begins in (maestro ADR-0101). Unset: UTC.
+      REALM_TIME_ZONE: ${REALM_TIME_ZONE:-}
       # Deployment realm config (ADR-0018). Both have permissive code defaults (`open` / enabled), so an
       # unset value silently opts INTO self-registration rather than out of it.
       AUTH_REGISTRATION_MODE: ${AUTH_REGISTRATION_MODE:-open}

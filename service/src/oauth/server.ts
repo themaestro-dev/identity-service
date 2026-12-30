@@ -37,6 +37,7 @@ import type { ApplicationDocument } from '../models/application.js';
 import type { OAuthAuthorizationDocument } from '../models/oauth-authorization.js';
 import { languageOf, type Language } from '../look/words.js';
 import { ConditionFailed, type Store } from '../db/index.js';
+import { createSignupService } from '../services/signup.js';
 import { ensureClientPrincipal, ensureUserPrincipal, mintPrincipalId, principalRow, realmOf, selfContext, createRecorder, withRecordTransaction } from '../record/index.js';
 
 const GRANT_CLIENT_CREDENTIALS = 'client_credentials';
@@ -65,6 +66,9 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
     }
     return googleIdpInstance;
   };
+
+  // A first sign-in at an application with a sign-up policy (maestro ADR-0101).
+  const signups = createSignupService({ store, record: deps.record, logger: deps.logger, now: nowFn });
 
   /**
    * The protected resources a token may be bound to (RFC 8707): this service's own MCP resource, plus
@@ -448,9 +452,9 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
       throw new AccessDeniedError('Authorization state is invalid or expired');
     }
 
-    const appendError = (uri: string): string => {
+    const appendError = (uri: string, description?: string): string => {
       const sep = uri.includes('?') ? '&' : '?';
-      const params = new URLSearchParams({ error: 'access_denied' });
+      const params = new URLSearchParams({ error: 'access_denied', ...(description ? { error_description: description } : {}) });
       if (record.consumerState) params.set('state', record.consumerState);
       return `${uri}${sep}${params.toString()}`;
     };
@@ -459,18 +463,10 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
       const { idToken } = await idp.exchangeCode(input.code);
       const identity = await idp.verifyIdToken(idToken, { nonce: record.nonce });
 
-      // Invite-only/closed deployments do not JIT-provision new people (RQ-0013). Pre-empt here so the
-      // user lands back at the consumer with a standard OAuth error instead of a late token-exchange
-      // failure; `provisionFederatedUser` re-enforces this at exchange as the authoritative gate.
-      const registration = CONFIG.auth.registrationMode;
-      if (registration !== 'open') {
-        const email = identity.email.trim().toLowerCase();
-        const existing = (await store.users.getByIdentity('google', identity.sub))
-          ?? (await store.users.getByEmail(email))
-          ?? (await store.users.getByNamedGoogleEmail(email));
-        if (!existing) {
-          throw new AccessDeniedError('Sign-up is not open');
-        }
+      // A new person is made here, or turned away, never at the token exchange: a refusal has a page to show.
+      const refusal = await admit(record, identity);
+      if (refusal) {
+        return { redirectTo: appendError(record.consumerRedirectUri, `signup_${refusal.reason}`), refusal };
       }
 
       const code = randomToken();
@@ -491,6 +487,37 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
       deps.logger?.error?.({ err: error, clientId: record.clientId }, 'google authentication failed');
       return { redirectTo: appendError(record.consumerRedirectUri) };
     }
+  }
+
+  /**
+   * Who comes back from Google and is not in yet. An application with a sign-up policy decides by it
+   * (services/signup.ts), whatever the realm's registration mode. Without one, a person unknown to the
+   * realm is made now where registration is `open`, and denied where it is not (RQ-0013).
+   */
+  async function admit(
+    record: OAuthAuthorizationDocument,
+    identity: { email: string; sub: string; emailVerified: boolean }
+  ): Promise<HandleCallbackResult['refusal']> {
+    const client = await store.clients.get(record.clientId);
+    const application = client?.applicationId ? await store.applications.get(client.applicationId) : null;
+    if (client && application?.signupPolicy) {
+      const arrival = await signups.arrive({
+        applicationId: application._id,
+        client,
+        identity: { subject: identity.sub, email: identity.email, emailVerified: identity.emailVerified }
+      });
+      if (arrival.outcome === 'closed') throw new AccessDeniedError('Sign-up is not open');
+      return arrival.outcome === 'refused' ? { application, reason: arrival.reason, message: arrival.message } : undefined;
+    }
+
+    const email = identity.email.trim().toLowerCase();
+    const existing = (await store.users.getByIdentity('google', identity.sub))
+      ?? (await store.users.getByEmail(email))
+      ?? (await store.users.getByNamedGoogleEmail(email));
+    if (existing) return undefined;
+    if (CONFIG.auth.registrationMode !== 'open') throw new AccessDeniedError('Sign-up is not open');
+    await createFederatedUser({ provider: 'google', subject: identity.sub, email, emailVerified: identity.emailVerified });
+    return undefined;
   }
 
   async function issueAuthorizationCodeToken(input: AuthorizationCodeInput): Promise<UserTokenResponse> {
@@ -531,18 +558,17 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
 
     // Resolve the person behind the login. A local login (RQ-0002) already authenticated a real user
     // record, so there is nothing to provision — only to re-check, since status/lockout may have
-    // changed between the login and this exchange. A federated login JIT-provisions or links the
-    // Google identity and applies the same status + roles rules (RQ-0011 US-2/US-3/US-4):
+    // changed between the login and this exchange. A federated login finds the account or links the
+    // Google identity onto it and applies the same status + roles rules (RQ-0011 US-2/US-3/US-4):
     // `provisionFederatedUser` throws if the account is disabled/locked, an unverified email would
-    // collide, or the deployment's registration policy forbids creating a new user (RQ-0013).
+    // collide, or there is no account — a new person was made, or turned away, at the callback.
     const user = record.idp === 'local'
       ? await requireLocalUser(record.sub)
       : await provisionFederatedUser({
         provider: 'google',
         subject: record.sub,
         email: record.email,
-        emailVerified: record.emailVerified === true,
-        registration: CONFIG.auth.registrationMode
+        emailVerified: record.emailVerified === true
       });
 
     // Entitlement gate (ADR-0019/0020): even a freshly JIT-provisioned federated user needs an active
@@ -800,20 +826,17 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
   }
 
   /**
-   * Just-in-time provision the user behind a federated login (RQ-0011 US-2/US-4). Resolution order:
+   * The account behind a federated login, at the token exchange (RQ-0011 US-2/US-4). Resolution order:
    *   1. the identity `(provider, subject)` is already linked → returning user (refresh email + login).
    *   2. an operator named this address on an account → join the identity to it, on a verified email only,
    *      and never make a second account (maestro ADR-0101 §7).
    *   3. a user with the same email exists → link this identity onto it, but ONLY if the provider
    *      vouched the email (`email_verified`); an unverified collision is denied, never merged (US-4).
-   *   4. otherwise → create a new federated-only user (no password) — unless the deployment's
-   *      registration policy is `invite`/`closed`, which gates JIT creation too (RQ-0013): an
-   *      invitee registers locally with their code first, then Google links via rule 3.
-   * Enforces `status`/lockout on an existing account before issuing (US-3). Idempotent under the
-   * concurrent-first-login race via the unique identity index.
+   *   4. otherwise → denied. A new person is made when they come back from Google (`admit`), never here.
+   * Enforces `status`/lockout on an existing account before issuing (US-3).
    */
   async function provisionFederatedUser(
-    args: { provider: 'google'; subject: string; email: string; emailVerified: boolean; registration?: 'open' | 'invite' | 'closed' }
+    args: { provider: 'google'; subject: string; email: string; emailVerified: boolean }
   ): Promise<UserDocument> {
     const now = nowFn();
     const emailNorm = args.email.trim().toLowerCase();
@@ -865,21 +888,27 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
       return { ...byEmail, identities: [...(byEmail.identities ?? []), identity], lastLoginAt: now };
     }
 
-    // 4) First sighting of this person — create a federated-only user. On an invite-only/closed
-    //    deployment this is exactly the walk-around ADR-0013 closes: deny instead of provisioning.
-    if ((args.registration ?? 'open') !== 'open') {
-      throw new AccessDeniedError('Sign-up is not open');
-    }
+    throw new AccessDeniedError('Sign-up is not open');
+  }
+
+  /**
+   * A first sighting at an application with no sign-up policy, on an `open` realm: a federated-only user
+   * (no password) and no access to anything. Idempotent under the concurrent-first-login race via the
+   * unique identity item.
+   */
+  async function createFederatedUser(args: { provider: 'google'; subject: string; email: string; emailVerified: boolean }): Promise<void> {
+    const now = nowFn();
+    const { provider, subject, email, emailVerified } = args;
     const record = deps.record;
     const userId = randomUUID();
     const principalId = record ? mintPrincipalId('human') : undefined;
     const user: UserDocument = {
       _id: userId,
-      email: emailNorm,
-      emailVerified: args.emailVerified,
+      email,
+      emailVerified,
       status: 'active',
       failedAttempts: 0,
-      identities: [{ provider, subject, email: emailNorm, emailVerified: args.emailVerified, linkedAt: now }],
+      identities: [{ provider, subject, email, emailVerified, linkedAt: now }],
       lastLoginAt: now,
       createdAt: now,
       updatedAt: now,
@@ -900,16 +929,9 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
           }]);
         }
       }, deps.logger);
-      return user;
     } catch (err) {
-      // Concurrent first login: the identity was claimed by the other request — re-read it.
-      if (err instanceof ConditionFailed) {
-        const raced = await store.users.getByIdentity(provider, subject);
-        if (raced) {
-          assertUserActive(raced);
-          return raced;
-        }
-      }
+      // Concurrent first login: the identity was claimed by the other request.
+      if (err instanceof ConditionFailed && await store.users.getByIdentity(provider, subject)) return;
       throw err;
     }
   }

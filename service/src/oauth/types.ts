@@ -3,6 +3,7 @@ import type { Store } from '../db/index.js';
 import type { GoogleIdp } from './google.js';
 import type { RecordConfig } from '../record/outbox.js';
 import type { ApplicationDocument } from '../models/application.js';
+import type { Refusal } from '../services/signup-rules.js';
 
 export interface OAuthServerDependencies {
   /** The table (ADR-0023). Injectable so tests drive the server over a table of their own. */
@@ -102,6 +103,11 @@ export interface HandleCallbackInput {
 export interface HandleCallbackResult {
   // Where to 302 the browser back to the consumer, carrying our single-use code + the echoed state.
   redirectTo: string;
+  /**
+   * The application's sign-up policy turned a new person away (maestro ADR-0101 §4): the realm's page says
+   * why, and `redirectTo` is its way back, which tells the application the reason.
+   */
+  refusal?: { application: ApplicationDocument; reason: Refusal; message?: string };
 }
 
 export interface AuthorizationCodeInput {

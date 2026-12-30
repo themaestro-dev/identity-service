@@ -13,6 +13,25 @@ export interface AppRole {
 }
 
 /**
+ * How an application takes in new people (maestro ADR-0101 §1, US-0577). Written by an operator, and by the
+ * seed only where the application has none. Without one the application is by invitation.
+ */
+export interface SignupPolicy {
+  /** Places in a week, for people who sign themselves up, from Monday 00:00 in the realm's time zone. */
+  perWeek: number;
+  /** Places in all: everyone with access, however they came. */
+  total: number;
+  /** Nobody new gets in while true. */
+  paused: boolean;
+  /** The role of the application's catalogue a new person gets. */
+  role: string;
+  /** The one client of the application that signs new people up, when they come back from Google. */
+  clientId: string;
+  /** What a refused person reads, where the operator wrote it; else the service's own sentence. */
+  messages?: { weekFull?: string; full?: string; paused?: string };
+}
+
+/**
  * An Application (ADR-0020) — a product. The first-class unit: it owns its name, its default token
  * `audience`, and its role catalogue, and it is the thing users are ASSIGNED to. OAuth clients are typed
  * CREDENTIALS *under* an application (`oauth_client.applicationId`) that authenticate as it. This is a
@@ -52,6 +71,8 @@ export interface ApplicationDocument {
    * ADR-0101 §8, US-0576). Absent: English.
    */
   language?: Language;
+  /** Absent: by invitation. Read and written only by an operator (services/signup-policy.ts). */
+  signupPolicy?: SignupPolicy;
   createdAt?: Date;
   updatedAt?: Date;
 }

@@ -35,6 +35,7 @@ import { hashSecret } from '../src/utils/hash.js';
 import { CONFIG } from '../src/config.js';
 import { parseSeedConfig, type SeedConfig, type SeedCredential, type SeedUser } from '../src/services/seed-config.js';
 import { assertPasswordPolicy, normalizeEmail } from '../src/services/users.js';
+import { createSignupPolicyService } from '../src/services/signup-policy.js';
 import {
   clientPrincipalKind,
   createRecorder,
@@ -255,6 +256,15 @@ export async function runSeed({ config, store, operatorEmail, record, now = new 
         eventsEmitted += (await recorder.emit(tx, acts)).length;
       });
       clientsUpserted++;
+    }
+  }
+
+  // A sign-up policy's first values, after the credential it names is there (maestro ADR-0101 §9): a policy
+  // that is there is left as it is, so no run puts back a number or lifts a pause.
+  const policies = createSignupPolicyService({ store, now: () => now });
+  for (const app of config.applications) {
+    if (app.signupPolicy) {
+      await policies.setIfAbsent(app.id, app.signupPolicy, { subject: operator._id, prn: operatorPrincipal.id, method: 'SEED', path: 'seed' });
     }
   }
 

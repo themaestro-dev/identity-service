@@ -2,8 +2,9 @@ import express from 'express';
 import type { Request, Response } from 'express';
 import { oauthServer } from '../container.js';
 import { CONFIG } from '../config.js';
-import { frameFor, pageHeaders, signInPage, unknownClientPage, type Frame, type FramedApplication } from '../look/page.js';
-import { errorIn, languageOf, type Language } from '../look/words.js';
+import { frameFor, pageHeaders, refusalPage, signInPage, unknownClientPage, type Frame, type FramedApplication } from '../look/page.js';
+import { errorIn, languageOf, WORDS, type Language } from '../look/words.js';
+import type { HandleCallbackResult } from '../oauth/types.js';
 import { createRateLimiter } from '../utils/rate-limit.js';
 import {
   OAuthError,
@@ -137,6 +138,7 @@ router.get('/callback', async (req: Request, res: Response) => {
       code: String(req.query?.code ?? ''),
       state: String(req.query?.state ?? '')
     });
+    if (result.refusal) return sendRefusalPage(res, result.refusal, result.redirectTo);
     return res.redirect(302, result.redirectTo);
   } catch (error: any) {
     if (error instanceof OAuthError) {
@@ -269,6 +271,23 @@ function sendLoginPage(
     .send(signInPage({
       frame, clientName: opts.clientName, loginToken: opts.loginToken, error: opts.error,
       language: languageOf(opts.application), googleUrl: opts.googleUrl
+    }));
+}
+
+/**
+ * The page of somebody a sign-up policy turned away (maestro ADR-0101 §4): in the application's look and
+ * language, the operator's sentence where one is written, and the way back to the application.
+ */
+function sendRefusalPage(res: Response, refusal: NonNullable<HandleCallbackResult['refusal']>, backUrl: string) {
+  const { application, reason, message } = refusal;
+  const language = languageOf(application);
+  const frame = frameOf(application);
+  return res
+    .status(403)
+    .set(pageHeaders(frame, "'none'"))
+    .send(refusalPage({
+      frame, language, applicationName: application.name, backUrl,
+      message: message ?? WORDS[language].refused[reason](application.name)
     }));
 }
 
