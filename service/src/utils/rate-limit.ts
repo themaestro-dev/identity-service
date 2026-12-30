@@ -38,6 +38,8 @@ export interface RateLimiterOptions {
   windowMs?: number;
   /** What a request is counted under; the client IP when absent. A caller already authenticated can be counted by its client. */
   key?: (req: Request, res: Response) => string;
+  /** The sentence of a refusal, for an endpoint a person reads in their own language. */
+  message?: (req: Request) => string;
   /** Injectable clock; tests drive the window without waiting on real time. */
   now?: () => number;
 }
@@ -62,10 +64,10 @@ export function createRateLimiter(opts: RateLimiterOptions) {
     }
   }
 
-  function reject(res: Response, oldest: number, at: number): void {
+  function reject(req: Request, res: Response, oldest: number, at: number): void {
     const retryAfter = Math.max(1, Math.ceil((oldest + windowMs - at) / 1000));
     res.setHeader('Retry-After', String(retryAfter));
-    res.status(429).json({ error: 'slow_down', error_description: 'Too many requests, retry shortly' });
+    res.status(429).json({ error: 'slow_down', error_description: opts.message?.(req) ?? 'Too many requests, retry shortly' });
   }
 
   return function rateLimit(req: Request, res: Response, next: NextFunction): void {
@@ -74,13 +76,13 @@ export function createRateLimiter(opts: RateLimiterOptions) {
 
     global = prune(global, cutoff);
     if (global.length >= opts.globalLimit) {
-      return reject(res, global[0], at);
+      return reject(req, res, global[0], at);
     }
 
     const key = (opts.key ? opts.key(req, res) : extractClientMeta(req).ip) || 'unknown';
     let times = prune(hits.get(key) ?? [], cutoff);
     if (times.length >= opts.limit) {
-      return reject(res, times[0], at);
+      return reject(req, res, times[0], at);
     }
 
     if (!hits.has(key) && hits.size >= MAX_KEYS) {

@@ -215,10 +215,13 @@ export function signInPage(opts: {
   const where = signingInTo(frame ? frame.applicationName : opts.clientName, language);
   const note = preview ? `<p class="preview" role="status">${words.preview}</p>\n  ` : '';
   const line = frame?.look.line ? `\n  <p class="line">${escapeHtml(frame.look.line)}</p>` : '';
+  // A submission refused for its number is answered before anything is read, so the form says its language.
+  const said = language === 'en' ? '' : `
+    <input type="hidden" name="language" value="${language}">`;
   const open = preview
     ? '<form method="dialog" autocomplete="off">'
     : `<form method="post" action="/oauth2/authorize/login" autocomplete="on">
-    <input type="hidden" name="login_token" value="${escapeHtml(opts.loginToken ?? '')}">`;
+    <input type="hidden" name="login_token" value="${escapeHtml(opts.loginToken ?? '')}">${said}`;
   // A folded form takes no focus: the person has not chosen it yet.
   const focus = preview || (googleUrl && !opts.error) ? '' : ' autofocus';
   const form = `${open}

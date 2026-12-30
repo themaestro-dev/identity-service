@@ -247,6 +247,21 @@ describe('AC-4: the service\'s own words are in the application\'s language', ()
     expect(await (await submit(page.loginToken)).text()).toContain('Dit account is tijdelijk geblokkeerd.');
   });
 
+  it.each([['nl', /^Het inloggen met Google is niet afgemaakt/], ['en', /^Missing code or state on callback$/]] as const)(
+    'says a sign-in cancelled at Google in the application\'s language (%s)', async (language, sentence) => {
+      await store.applications.update('app', { language });
+      const state = new URL((await open('app-both')).google).searchParams.get('state')!;
+      const res = await fetch(`${base}/oauth2/callback?${new URLSearchParams({ error: 'access_denied', state })}`, { redirect: 'manual' });
+      expect(res.status).toBe(403);
+      expect(await res.json()).toMatchObject({ error: 'access_denied', error_description: expect.stringMatching(sentence) });
+    });
+
+  it('has the form say its language, only where that is not English', async () => {
+    expect((await open('app-both')).html).not.toContain('name="language"');
+    await store.applications.update('app', { language: 'nl' });
+    expect((await open('app-both')).html).toContain('<input type="hidden" name="language" value="nl">');
+  });
+
   it('says a finished sign-in in Dutch, whichever way it is tried again', async () => {
     await store.applications.update('app', { language: 'nl' });
     const byGoogle = await open('app-both');

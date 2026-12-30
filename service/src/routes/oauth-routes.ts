@@ -25,7 +25,9 @@ const authorizeLimiter = createRateLimiter({
 });
 const loginLimiter = createRateLimiter({
   limit: CONFIG.auth.loginRateLimit.loginPerIpPerMinute,
-  globalLimit: CONFIG.auth.loginRateLimit.loginGlobalPerMinute
+  globalLimit: CONFIG.auth.loginRateLimit.loginGlobalPerMinute,
+  // From the form's own field: a refused flood costs no read of the table.
+  message: (req) => errorIn(languageOf(req.body), 'Too many requests, retry shortly')
 });
 
 router.post('/token', async (req: Request, res: Response) => {

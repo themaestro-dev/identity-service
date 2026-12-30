@@ -61,6 +61,9 @@ const ERRORS_NL: Record<string, string> = {
   'Login session is invalid or expired': EXPIRED_NL,
   'Authorization state is invalid or expired': EXPIRED_NL,
   'This authorization does not use local login': EXPIRED_NL,
+  // Google sends a person who cancels back with no code.
+  'Missing code or state on callback': 'Het inloggen met Google is niet afgemaakt. Ga terug naar de toepassing en probeer het opnieuw.',
+  'Too many requests, retry shortly': 'Te veel pogingen. Probeer het zo meteen opnieuw.',
   'Local login is disabled on this service': 'Inloggen met een wachtwoord staat uit.'
 };
 
