@@ -125,6 +125,22 @@ and at every refresh, a refresh of a chain that began before the setting include
 `email` stays what the sign-in asserted. A Google chain still ends when the account no longer holds that
 identity: the refresh is `invalid_grant`.
 
+**Warning: settle this before turning `accountSubject` on.** A Google sign-in that Google has verified joins
+**any** account with the same address. It does not check that the account's own address was ever verified, and
+the account keeps its password. So someone who registered a person's address first has a password to the same
+account, and with this setting the same `sub`: they and that person are one person to the application. Who can
+have registered another's address:
+
+- registration `open` (`AUTH_REGISTRATION_MODE`): anyone. They get tokens once the account is assigned to the
+  application;
+- `invite`: the holder of an invite not bound to an email address, assigned at once by the invite. An invite
+  bound to an address admits only that address;
+- `closed`: nobody registers; only accounts an operator or the seed made, or ones registered while the realm
+  was in another mode.
+
+The mode when the account was made is what counts, and an identity already joined to such an account is
+affected the same way.
+
 **A Google address named on an account.** A person whose account has another address than their Google one
 cannot be recognised by email. An operator may name the Google address on the account beforehand
 (`POST /users/name-google-email`, or the MCP tool `name_google_email`): the first sign-in with it that Google
@@ -255,7 +271,8 @@ The service's own words on the sign-in page, on its preview, in its frame and in
 the application's `language` (`nl`, or `en`, which is also what none means). `error` codes are the same in every
 language; `error_description` is translated on the sign-in page and on a refusal of
 `POST /oauth2/authorize/login` or `GET /oauth2/callback` that has a translation. A look's words are never
-translated. The set-password page, the unknown-client page and rate-limit answers are English.
+translated. The sign-in form's `429` is translated too, by the `language` field the form itself posts. The
+set-password page, the unknown-client page and the other rate-limit answers are English.
 
 ---
 
@@ -835,7 +852,7 @@ and the [admin console](../../console/README.md) all sit on the same service lay
 | `PUT /applications/{id}/roles` | `admin:clients` | Replace the application's role catalogue (`{ roles: AppRole[] }`, ADR-0019). A role a member holds cannot be dropped: `409 role_held` ([what the plane refuses](#what-the-plane-refuses)). |
 | `GET /applications/{id}/resources` | `admin:clients` | Read the application's protected-resource registry (`string[]`, ADR-0009 Phase 2). |
 | `PUT /applications/{id}/resources` | `admin:clients` | Replace it (`{ resources: string[] }`). Each entry must be an absolute, fragment-free URI — a `resource` indicator is exact-string-matched, so anything else could never match what a client sends and is refused `400 invalid_input`. |
-| `PUT /applications/{id}/account-subject` | `admin:clients` | Set whether its tokens carry the person's account id as [the subject](#the-subject): `{ accountSubject: true \| false }`; `GET /applications/{id}` shows it. Changing it changes what a Google sign-in is called from the next token on. Turning it off is `409 offers_both_ways` while a client of the application is in `GOOGLE_AND_PASSWORD_CLIENTS`, as is registering such a client under an application without it. |
+| `PUT /applications/{id}/account-subject` | `admin:clients` | Set whether its tokens carry the person's account id as [the subject](#the-subject): `{ accountSubject: true \| false }`; `GET /applications/{id}` shows it. Changing it changes what a Google sign-in is called from the next token on. **Before turning it on, read [the warning](#the-subject)**: whoever registered a person's address first shares their subject. Turning it off is `409 offers_both_ways` while a client of the application is in `GOOGLE_AND_PASSWORD_CLIENTS`, as is registering such a client under an application without it. |
 | `PUT /applications/{id}/language` | `admin:clients` | Set the [language](#language) of its sign-in page: `{ language: "en" \| "nl" \| null }`; `null` removes it. |
 | `GET /applications/{id}/members` | `admin:clients` | List the users assigned to this application and their app-scoped roles (ADR-0019). |
 | `GET /applications/{id}/credentials` | `admin:clients` | List the OAuth-client **credentials** under this application (ADR-0020). |

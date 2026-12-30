@@ -37,3 +37,8 @@ ADR-0101 (`art-x4jemfqz74`) §8). The way is then recorded as `both` when the
 authorization starts, and as the one the person took when it finishes. Each such client's application must ask
 for the account id as subject, or the service does not start.
 
+A consequence to settle before the setting is turned on for an application: a verified Google sign-in joins any
+account with the same address without checking that the account's own address was verified, and the account
+keeps its password. Where someone else registered that address first (under registration `open`, or `invite`
+with an invite not bound to an address), they and the person now share one subject.
+

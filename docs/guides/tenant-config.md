@@ -346,6 +346,14 @@ not mention it leaves it as it is; `accountSubject: false` turns it off. **Turni
 people who already sign in with Google to that application**, from their next token or refresh: move the
 product's records first. Without it, nothing changes.
 
+> **Warning: settle this before turning `accountSubject` on for an application.** A verified Google sign-in
+> joins any account with the same address, without checking that the account's own address was ever verified,
+> and the account keeps its password. Someone who registered a person's address first then shares that person's
+> subject, and sees what the application keeps under it. This can have happened under registration `open`
+> (anyone), and `invite` (the holder of an invite not bound to an address); under `closed` only to accounts an
+> operator or the seed made, or made while the realm was in another mode. See
+> [the subject](../reference/api.md#the-subject).
+
 A person whose account has another address than their Google one is not recognised by email. Name their Google
 address on the account **before** their first Google sign-in (`POST /admin/v1/users/name-google-email` or the
 MCP tool `name_google_email`; [API](../reference/api.md#the-subject)); otherwise they keep to their password.
@@ -362,6 +370,9 @@ GOOGLE_AND_PASSWORD_CLIENTS=demo-web
 Its application must give one subject per person (`accountSubject`, above), so **set that first**: a listed
 client without it stops the start-up. A list in the environment, not the seed, like
 `GOOGLE_FEDERATED_CLIENTS`, which keeps its meaning for every client not named here.
+
+The seed is not held to what the admin API refuses: a file that sets `accountSubject: false` on the application,
+or moves a listed client to an application without it, is written, and the **next start fails**.
 
 ### The language of the sign-in page
 
