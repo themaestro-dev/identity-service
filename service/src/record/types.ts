@@ -31,7 +31,7 @@ export const REGISTRATION_SOURCES = ['local', 'google', 'client_credentials', 's
 export const SUSPENSION_REASONS = ['disabled', 'locked', 'deleted'] as const;
 export const REINSTATEMENT_REASONS = ['enabled', 'unlocked'] as const;
 export const SEAT_CHANGES = ['granted', 'revoked'] as const;
-export const PROFILE_FIELDS = ['name'] as const;
+export const PROFILE_FIELDS = ['name', 'password', 'google_identity'] as const;
 export const OVERSIGHT_LEVELS = ['O0', 'O1', 'O2', 'O3', 'O4'] as const;
 
 export type RegistrationSource = (typeof REGISTRATION_SOURCES)[number];

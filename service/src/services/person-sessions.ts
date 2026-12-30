@@ -1,7 +1,7 @@
 /**
- * A person's sign-ins, found and ended: the part `revoke_sessions` (an administrator, US-0382) and a
- * person ending their own assistant's connection (US-0403) share, so the two find the same sessions and end
- * them the same way. What differs — who is allowed, the audit entry, the event — stays with each caller.
+ * A person's sign-ins, found and ended: the part `revoke_sessions` (an administrator, US-0382), a person
+ * ending their own assistant's connection (US-0403) and a person ending their other sign-ins (US-0414)
+ * share, so all find the same sessions and end them the same way. What differs — who is allowed, the audit entry, the event — stays with each caller.
  */
 import type { SessionDocument, UserDocument } from '../models/index.js';
 import type { Store, Transaction } from '../db/index.js';
@@ -11,6 +11,10 @@ import type { Logger } from '../utils/logger.js';
 export interface PersonSession {
   session: SessionDocument;
   clientId: string | null;
+  /** When the latest refresh token of it was issued inside the window; absent where there is none. */
+  lastIssuedAt?: Date;
+  /** The Google subject its chain notes it was signed in with, where the session's own subject is not that. */
+  identity?: string;
 }
 
 /**
@@ -35,12 +39,25 @@ export async function activeSessionsOf(
   }
   const since = new Date(at.getTime() - refreshTokenTtlSec * 1000);
   for (const row of await store.tokens.sessionsOfPersonSince(since, subjects, clientId)) {
-    if (found.has(row.sessionId)) continue;
+    const known = found.get(row.sessionId);
+    if (known) {
+      known.lastIssuedAt = row.lastIssuedAt;
+      known.identity = row.identity;
+      continue;
+    }
     const session = await store.sessions.get(row.sessionId);
-    if (session) found.set(session._id, { session, clientId: session.clientId ?? row.clientId });
+    if (session) found.set(session._id, { session, clientId: session.clientId ?? row.clientId, lastIssuedAt: row.lastIssuedAt, identity: row.identity });
   }
   return [...found.values()].filter(({ session }) => session.status === 'active' && session.expiresAt.getTime() > at.getTime());
 }
+
+/**
+ * The sessions signed in with one linked Google identity: those whose own subject is it, and those whose
+ * chain notes it (an application that asks for the account id as subject). Asked while it is still linked,
+ * since an unlinked subject is no longer one of the person's.
+ */
+export const signedInWith = (sessions: PersonSession[], subject: string): PersonSession[] =>
+  sessions.filter((s) => s.session.contactId === subject || s.identity === subject);
 
 /** A batch failed after earlier ones ended their sessions: how many had ended, of how many. */
 export class SessionsCutShort extends Error {

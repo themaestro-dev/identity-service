@@ -75,6 +75,15 @@ A person's own connections (US-0403), with their own access token from the appli
 - `listConnections(token)` – `GET /v1/me/connections`: the connector clients of that application the person is signed in on (`clientId`, `name`, `since`).
 - `endConnection(token, clientId)` – `DELETE /v1/me/connections/{clientId}`: ends every sign-in of theirs on that client, so no refresh on it succeeds after; a token already issued lasts at most `accessTokenLifetimeMinutes`.
 
+A person's own account ([how they sign in](../docs/reference/api.md#how-a-person-signs-in--get-v1mesign-in-put-v1mepassword-delete-v1meidentitiesgoogleid) and [where](../docs/reference/api.md#where-a-person-is-signed-in--get-v1mesign-ins-delete-v1mesign-insid-post-v1mesign-insend-others)), with their own access token from any application:
+
+- `getSignInWays(token)` – `GET /v1/me/sign-in`: whether they hold a password, and each linked identity (`id`, `provider`, `email`).
+- `changePassword(token, { current, next })` – `PUT /v1/me/password`; ends no sign-in.
+- `removeGoogleIdentity(token, id)` – `DELETE /v1/me/identities/google/{id}`: unlinks it and ends every sign-in made with it.
+- `listSignIns(token)` – `GET /v1/me/sign-ins`: their sign-ins on clients that are not a connector's (`id`, `application`, `client`, `since`, `lastRefreshed`, `current`).
+- `endSignIn(token, id)` – `DELETE /v1/me/sign-ins/{id}`: ends one.
+- `endOtherSignIns(token)` – `POST /v1/me/sign-ins/end-others`: ends every one but the token's own.
+
 An application's look on the sign-in pages (US-0415; [rules](../docs/reference/api.md#an-applications-look)), with an admin token:
 
 - `getApplicationLook(token, applicationId)` – `GET /admin/v1/applications/{id}/look`: the look, or `null`.

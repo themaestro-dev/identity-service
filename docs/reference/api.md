@@ -173,6 +173,7 @@ The token also carries the person's **maestro principal**
 |---|---|
 | `prn` | the user's maestro principal id — `prn-h-…`, minted by identity-service when the user was created (backfilled on first use for older accounts) and stable for life, whichever IdP asserted the `sub`. This is the id maestro's record names; a consumer that keeps a principal registry should key it on `prn`, not on `(iss, sub)` |
 | `principal_kind` | always `human` on a user token |
+| `sid` | the sign-in the token comes from: an opaque id, the same at every refresh of that sign-in, and the `id` it is listed under on [`GET /v1/me/sign-ins`](#where-a-person-is-signed-in--get-v1mesign-ins-delete-v1mesign-insid-post-v1mesign-insend-others). On every grant that issues a user token |
 | `azp` | the id of the client the token was issued to (OIDC's authorized party), on every grant that issues a user token (authorization code, password, refresh). A service can tell the console's token from an MCP bridge's by it: `POST /v1/approvals/{id}/approve` and `…/refuse` answer only a token whose `azp` is one of `APPROVAL_ANSWER_CLIENTS`, and the management plane honours an operator role only from a client in `ADMIN_OPERATOR_CLIENTS`, when that is set. `azp` says which client the token was issued to, not who holds it: on the password grant a public client is not authenticated, so anyone with the person's password can name it and get a token that answers — name in `APPROVAL_ANSWER_CLIENTS` a client only the console can obtain tokens for (`authorization_code`, redirect URIs on the console's origin, is the strong form; a client that allows the password grant narrows the check to "whoever holds the person's password"), and a token issued to another client (a bridge, a CLI) never answers. A user token never carries `cid` (that marks a machine token); a token issued before the claim existed names no client |
 | `name` | what the person is called, when they have set one with `PUT /v1/me` (maestro ADR-0062 §2); a person with none has a token with no `name` claim. Carried by every grant that issues a user token, and re-read at every refresh, so a changed name reaches the next token |
 
@@ -685,6 +686,129 @@ Content-Type: application/json
 - `403` – a machine token, or a token naming no active user of this realm.
 - `404` – no such application in this realm.
 - `413` – the document is larger than 8 KB.
+
+---
+
+## How a person signs in — `GET /v1/me/sign-in`, `PUT /v1/me/password`, `DELETE /v1/me/identities/google/{id}`
+
+A person looks after their own ways of signing in with their own token (maestro ADR-0088 §4, US-0413). The
+operator's routes (`/admin/v1/users/reset-password`, `/users/unlink-identity`) are unchanged.
+
+- **Authentication**: `Authorization: Bearer <access token>` — the person's own user token, of **any**
+  application of this realm, as for `GET /v1/me`. No route takes a user id: the account is the token's.
+- **Bounded**: a call is counted per IP (`CONNECTIONS_REQUESTS_PER_IP_PER_MINUTE`, 60) and in all
+  (`CONNECTIONS_REQUESTS_GLOBAL_PER_MINUTE`, 300) before the token is checked, and per person
+  (`CONNECTIONS_REQUESTS_PER_PERSON_PER_MINUTE`, 20) after it. Over a limit: `429 slow_down` with
+  `Retry-After`, and nothing was read or changed. The count is apart from the connections routes' own.
+
+`GET /v1/me/sign-in` answers, `Cache-Control: no-store`:
+
+```json
+{ "password": true, "identities": [ { "id": "9f2c…", "provider": "google", "email": "person@example.test" } ] }
+```
+
+`id` is opaque and names the identity to its person only; the provider's subject is never given. `email` is
+the address the provider gave, or `null`.
+
+`PUT /v1/me/password` takes `{ "current": …, "next": … }` and answers `204`. The new password meets the
+realm's rules (`AUTH_PASSWORD_MIN_LENGTH`); the old one no longer signs them in; **no sign-in ends**. A wrong
+`current` changes nothing and counts toward the lockout exactly as a failed sign-in does.
+
+`DELETE /v1/me/identities/google/{id}` unlinks the identity, as `/users/unlink-identity` does, and answers
+the ways left (the shape of the `GET`). Another way of signing in must remain: a second identity, or a
+password where `AUTH_LOCAL_IDP_ENABLED` is not `false`.
+
+**Every sign-in made with that identity ends with it**, on every client (a connector's too), whether the
+application's `sub` is Google's or the account id; the one the call came from, if it was made with it. Its
+refresh token is refused (`invalid_grant`) for good: linking the identity again does not bring it back. An
+access token already issued is not recalled and lasts until it expires, though one whose `sub` is Google's
+stops naming anybody on `/v1/me`. Sign-ins made with a password or another identity keep running. As
+for `revoke_sessions`, one made in the last moment may not be found yet. The operator's
+`/users/unlink-identity` ends no sign-in.
+
+A later Google sign-in with a **verified address that is the account's own** links the identity again
+([ADR-0012](../design/decisions/0012-federated-identity-and-account-linking.md)), as a new sign-in; one under
+another address does not find the account.
+
+**Recorded as the person's own.** A change leaves one audit-log entry — `user.password_changed` or
+`user.identity_removed`, `targetType` `user`, `principalSubject` the token's `sub`, `meta.seat` `self` and
+`own: true`, no address and no subject — and, with the record wired, one `PrincipalProfileChanged` (`field`
+`password` or `google_identity`, never a value) in the `self` seat, both in the change's own transaction.
+A removal's entry also holds the count and the clients of the sign-ins it ended (`meta.sessions`,
+`meta.clients`), and there is one `SessionsRevoked` (`scope` `client`) in the `self` seat for each of those
+clients.
+
+SDK: `getSignInWays(token)`, `changePassword(token, { current, next })` and
+`removeGoogleIdentity(token, id)` of `@themaestro-dev/identity-service-sdk`.
+
+### Errors
+
+- `400 invalid_request` – the body is not a JSON object holding `current` and `next`.
+- `400 weak_password` – `next` breaks the realm's password rules; `current` was not looked at.
+- `400 wrong_password` – the current password is not right.
+- `401` – no bearer token, or one this service cannot verify or that has expired.
+- `403` – a machine token, or a token naming no active user of this realm.
+- `403 account_locked` – too many failed attempts; try again after the lockout.
+- `404 not_found` (`DELETE`) – no identity of theirs has this id.
+- `409 no_password` (`PUT`) – they hold no password: a set-password link is how a first password is set.
+- `409 only_way` (`DELETE`) – it is their only way of signing in; nothing changes.
+- `409 user_changed` – the account changed while this was being done; read it and try again.
+- `500 sessions_partially_ended` (`DELETE`) – a write failed after some of the identity's sign-ins had ended;
+  it is still linked and what ended is recorded: call again.
+- `429 slow_down` – over a limit above.
+
+---
+
+## Where a person is signed in — `GET /v1/me/sign-ins`, `DELETE /v1/me/sign-ins/{id}`, `POST /v1/me/sign-ins/end-others`
+
+A person sees their own sign-ins and ends one, or every one but this, with their own token (maestro ADR-0088
+§4, US-0414). Authentication and the ceilings are those of [how a person signs in](#how-a-person-signs-in--get-v1mesign-in-put-v1mepassword-delete-v1meidentitiesgoogleid)
+above. The assistants' sign-ins on connector clients are the person's [connections](#get-v1meconnections-and-delete-v1meconnectionsclientid--a-persons-own-assistants-sign-ins),
+never shown or ended here; `revoke_sessions` is unchanged.
+
+`GET` answers, `Cache-Control: no-store`, oldest first:
+
+```json
+{ "sign_ins": [ { "id": "4b1e…", "application": "Ops", "client": "Console",
+                  "since": "2026-12-01T10:00:00.000Z", "last_refreshed": "2026-12-02T09:00:00.000Z", "current": true } ] }
+```
+
+One entry for each active (not ended, not expired) sign-in of theirs on a client of this realm that is **not a
+connector client** (a public client bound to a resource), whichever application the token is for. `application`
+and `client` are names (`application` `null` where it is gone); `last_refreshed` is `since` where it was never
+refreshed. `current` marks the one the token came from: its `sid` claim is that sign-in's `id`. A token issued
+before user tokens carried `sid` marks none.
+
+`DELETE /v1/me/sign-ins/{id}` ends that sign-in, the current one included.
+`POST /v1/me/sign-ins/end-others` ends every listed sign-in but the one the token's `sid` names. Both answer:
+
+```json
+{ "ended": 2, "access_token_lifetime_minutes": 15, "message": "Ended 2 sign-ins: …" }
+```
+
+A refresh checks its session, so **no refresh on an ended sign-in succeeds** (`invalid_grant`). **An access
+token already issued is not recalled**: it lasts at most its remaining lifetime, never more than
+`access_token_lifetime_minutes`.
+
+- **Audited and recorded as the person's own.** A call leaves one audit-log entry (`sign_in.end` or
+  `sign_in.end_others`, `targetType` `user`, `principalSubject` the token's `sub`, `meta.seat` `self`,
+  `own: true`, the count and the clients) and, with the record wired, one `SessionsRevoked` event (`scope`
+  `client`, in the `self` seat) for each client whose sign-ins ended, written in the transaction that ends
+  the last of them. `end-others` with nothing else to end leaves its entry with a count of 0.
+- **How the sessions are found**: as for `revoke_sessions` (below), so a sign-in made in the last moment may
+  not be listed yet.
+
+SDK: `listSignIns(token)`, `endSignIn(token, id)` and `endOtherSignIns(token)`.
+
+### Errors
+
+- `401` – no bearer token, or one this service cannot verify, has expired, or was issued to a connector client.
+- `403` – a machine token, or a token naming no active user of this realm.
+- `404 not_found` (`DELETE`) – not one of their listed sign-ins: another person's, a connector's, an ended one
+  and one that does not exist answer the same. Nothing ends.
+- `409 no_current_sign_in` (`end-others`) – the token names no sign-in; refresh it and call again.
+- `429 slow_down` – over a ceiling.
+- `500 sessions_partially_ended` – a write failed part way; recorded for what ended: call again.
 
 ---
 

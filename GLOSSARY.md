@@ -155,6 +155,13 @@ Terms where identity-service's business language and code diverge, or that a con
   sign-in on one of them; `GET /v1/me/connections` lists them for the application their token is for and
   `DELETE /v1/me/connections/{clientId}` ends them (US-0403).
 
+- **Way of signing in** — a password, or a linked Google identity. A person sees theirs, changes their password
+  and removes an identity while another way remains, on `/v1/me` with their own token (US-0413).
+
+- **Sign-in** — a person's active session on a client that is not a connector client, as they see it on
+  `/v1/me/sign-ins`, where they end one or every one but the current one (US-0414). Its `sid` names it; a
+  sign-in on a connector client is a *connection*.
+
 - **Refresh token** — an opaque, high-entropy, single-use (rotating) token. Only its SHA-256 hash is
   stored; presenting it mints a fresh access + refresh pair while its session is active.
 
