@@ -5,6 +5,7 @@ import { createUserService } from './services/users.js';
 import { createAdminService } from './services/admin.js';
 import { createPasswordLinkService } from './services/password-links.js';
 import { createLookService } from './services/looks.js';
+import { createSignupPolicyService } from './services/signup-policy.js';
 import { getStore, storeReady } from './db/index.js';
 import { MetricsRecorder } from './observability/metrics.js';
 import logger from './utils/logger.js';
@@ -60,6 +61,9 @@ export const adminService = createAdminService({
 
 // An application's look (services/looks.ts): read, written and previewed on the management plane.
 export const lookService = createLookService({ store, logger });
+
+// An application's sign-up policy (services/signup-policy.ts): read and set on the management plane.
+export const signupPolicyService = createSignupPolicyService({ store, logger });
 
 // Set-password links (services/password-links.ts): issued by an operator, redeemed on the service's
 // own page (routes/password-routes.ts).

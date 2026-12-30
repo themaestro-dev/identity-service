@@ -252,6 +252,32 @@ export function signInPage(opts: {
   });
 }
 
+const REFUSED_CSS = `
+  .message { margin: 0 0 .75rem; padding: .75rem; border: 1px solid GrayText; border-radius: .375rem; overflow-wrap: anywhere; }
+  .back { margin: 1.25rem 0 0; font-weight: 600; overflow-wrap: anywhere; }
+  .back a { color: inherit; }
+  .client { margin: 1.25rem 0 0; }`;
+
+/**
+ * What somebody new reads when a sign-up policy does not let them in (maestro ADR-0101 §4; design
+ * dsn-svdmqxfva9 version 1, parts `full/panel`, `full/message` and `full/nothing-kept`; no
+ * `full/waiting-list`): the reason, in the operator's words where written, that nothing was kept, and the
+ * way back to the application, which carries the reason.
+ */
+export function refusalPage(opts: {
+  frame?: Frame; language: Language; applicationName: string; message: string; backUrl: string;
+}): string {
+  const { frame, language, applicationName } = opts;
+  const words = WORDS[language];
+  const name = escapeHtml(applicationName);
+  const main = `${brand(frame)}<h1>${words.refused.title}</h1>
+  <p class="message">${escapeHtml(opts.message)}</p>
+  <p>${words.refused.nothingKept}</p>
+  <p class="back"><a href="${escapeHtml(opts.backUrl)}">${words.refused.back(name)}</a></p>${links(frame)}
+  ${signingInTo(applicationName, language)}`;
+  return document({ title: words.refused.title, css: `${SIGN_IN_CSS}${REFUSED_CSS}`, main, frame, language });
+}
+
 /** What an unknown client gets where the realm has a look; without one, the OAuth error as before. */
 export function unknownClientPage(frame: Frame): string {
   const main = `${brand(frame)}<h1>This application is not known</h1>

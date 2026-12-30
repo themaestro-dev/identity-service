@@ -3,7 +3,8 @@
  * each is keyed in the table is `db/` (ADR-0023); the API returns them as they are here (`_id` and all).
  */
 export type { SessionDocument } from './session.js';
-export type { ApplicationDocument, AppRole } from './application.js';
+export type { ApplicationDocument, AppRole, SignupPolicy } from './application.js';
+export type { SignupPassDocument } from './signup-pass.js';
 export type { OAuthClientDocument } from './oauth-client.js';
 export type { OAuthTokenDocument } from './oauth-token.js';
 export type { OAuthAuthorizationDocument } from './oauth-authorization.js';

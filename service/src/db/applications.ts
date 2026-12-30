@@ -1,6 +1,6 @@
 /** Applications (ADR-0020): `realm#application` / `<id>`. Listed and counted by the partition. */
 import { randomUUID } from 'crypto';
-import type { ApplicationDocument } from '../models/index.js';
+import type { ApplicationDocument, SignupPolicy } from '../models/index.js';
 import type { ApplicationLook } from '../look/rules.js';
 import { toAttributes } from './codec.js';
 import { realm, realmPartition, type Key } from './keys.js';
@@ -47,6 +47,18 @@ export function applications(db: Db) {
     setLook(tx: Transaction, id: string, look: ApplicationLook | undefined, now = new Date()): void {
       tx.update(applicationKey(id), { set: { look: look === undefined ? undefined : toAttributes(look), updatedAt: now } }, {
         condition: 'attribute_exists(#pk)', names: { '#pk': 'pk' }, label: 'application'
+      });
+    },
+
+    /**
+     * Set the sign-up policy inside the act's transaction; the application must still exist. `onlyIfAbsent`
+     * is the seed's write, which leaves a policy that is there (maestro ADR-0101 §9).
+     */
+    setSignupPolicy(tx: Transaction, id: string, policy: SignupPolicy, now: Date, opts: { onlyIfAbsent?: boolean } = {}): void {
+      tx.update(applicationKey(id), { set: { signupPolicy: toAttributes(policy), updatedAt: now } }, {
+        condition: opts.onlyIfAbsent ? 'attribute_exists(#pk) AND attribute_not_exists(#policy)' : 'attribute_exists(#pk)',
+        names: { '#pk': 'pk', ...(opts.onlyIfAbsent ? { '#policy': 'signupPolicy' } : {}) },
+        label: 'application'
       });
     },
 

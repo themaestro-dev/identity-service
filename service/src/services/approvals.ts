@@ -39,6 +39,7 @@ import {
   type RecordConfig
 } from '../record/index.js';
 import type { Logger } from '../utils/logger.js';
+import { SIGNUP_PASS_SCOPE } from './signup-rules.js';
 
 /** A refusal with its HTTP status and machine code; the route maps it. */
 export class ApprovalError extends Error {
@@ -168,6 +169,8 @@ export function createApprovalService(deps: ApprovalServiceDependencies) {
     if (typeof claims.cid === 'string') {
       const client = await store.clients.get(claims.cid);
       if (!client) throw fail(403, 'The credential behind this token is not registered in this realm');
+      // A credential that makes sign-up passes does that and nothing else (maestro ADR-0101 §6).
+      if ((client.scopes ?? []).includes(SIGNUP_PASS_SCOPE)) throw fail(403, 'A credential that makes sign-up passes asks for nothing else');
       const principal = await ensureClientPrincipal(store, client);
       if (!principal || principal.kind === 'human') {
         throw fail(403, 'This credential is not a machine principal (an agent or a workload)');

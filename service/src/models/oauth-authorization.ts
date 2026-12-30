@@ -31,6 +31,7 @@ export interface OAuthAuthorizationDocument {
   // then the one the person took.
   idp: 'google' | 'local' | 'both';
   resource?: string;           // RFC 8707 resource indicator; binds the issued token's `aud`
+  signupPassHash?: string;     // SHA-256 of the sign-up pass the login began with (maestro ADR-0101 §6)
   loginToken?: string;         // single-use handle tying the local login form back to this record
   googleState: string;         // random state for the Google leg (matched on callback)
   nonce: string;               // random nonce embedded in + verified from Google's id_token

@@ -23,6 +23,19 @@ interface Words {
   providedBy: string;
   /** Between the realm's name and the host the page is served on. */
   at: string;
+  /**
+   * The page of somebody a sign-up policy turned away (maestro ADR-0101 §4). The three sentences are the
+   * ones an operator did not write; each takes the application's registered name, not yet escaped.
+   */
+  refused: {
+    title: string;
+    week_full: (name: string) => string;
+    full: (name: string) => string;
+    paused: (name: string) => string;
+    nothingKept: string;
+    /** Around the application's name, which is already escaped. */
+    back: (name: string) => string;
+  };
 }
 
 export const WORDS: Record<Language, Words> = {
@@ -36,7 +49,15 @@ export const WORDS: Record<Language, Words> = {
     preview: 'Preview: nobody can sign in here, and nothing is saved.',
     signingInTo: (name) => `Signing in to <strong>${name}</strong>`,
     providedBy: 'Sign-in is provided by',
-    at: ' at '
+    at: ' at ',
+    refused: {
+      title: 'No place yet',
+      week_full: (name) => `${name} is full this week. Try again on Monday.`,
+      full: () => 'All places are taken.',
+      paused: () => 'Sign-up is paused for now.',
+      nothingKept: 'No account was made and nothing was kept.',
+      back: (name) => `Back to ${name}`
+    }
   },
   nl: {
     signIn: 'Inloggen',
@@ -48,7 +69,15 @@ export const WORDS: Record<Language, Words> = {
     preview: 'Voorbeeld: hier kan niemand inloggen en er wordt niets bewaard.',
     signingInTo: (name) => `Je logt in bij <strong>${name}</strong>.`,
     providedBy: 'Inloggen wordt verzorgd door',
-    at: ' · '
+    at: ' · ',
+    refused: {
+      title: 'Nog geen plek',
+      week_full: (name) => `Deze week is ${name} vol. Probeer het maandag opnieuw.`,
+      full: () => 'Alle plekken zijn bezet.',
+      paused: () => 'Aanmelden is even gepauzeerd.',
+      nothingKept: 'Er is geen account gemaakt en we hebben niets van je bewaard.',
+      back: (name) => `Terug naar ${name}`
+    }
   }
 };
 
