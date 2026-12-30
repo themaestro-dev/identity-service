@@ -28,7 +28,7 @@ It issues two kinds of JWT, both RS256-signed and verifiable via a published JWK
 Both carry **`prn`** — the **maestro principal id** (`prn-h-…` a human, `prn-a-…` an agent, `prn-w-…` a
 workload) this service mints and keeps in its `principals` registry — and `principal_kind` (ADR-0022).
 identity-service is **maestro's principal registry**: it emits `PrincipalRegistered`, `PrincipalSuspended`,
-`PrincipalReinstated`, `PrincipalProfileChanged`, `SeatOccupancyChanged` and `SessionsRevoked` (a person's sessions ended — an administrator's, or the person's own on one connector client) as maestro **spine** envelopes through a transactional
+`PrincipalReinstated`, `PrincipalProfileChanged`, `SeatOccupancyChanged` and `SessionsRevoked` (a person's sessions ended — an administrator's, or the person's own: on one connector client, on their other clients one at a time or all but the current one, or by removing a Google identity; one event per client) as maestro **spine** envelopes through a transactional
 **outbox** that a relay drains into maestro's archive (`RECORD_SINK`). An application's role is the
 **seat**; an assignment is its occupancy. An act the spine would refuse is not performed.
 
@@ -61,6 +61,7 @@ identity-service is **maestro's principal registry**: it emits `PrincipalRegiste
 - **Machine token (in):** `POST /oauth2/token` (`grant_type=client_credentials`) → `oauthServer.issueClientCredentialsToken`.
 - **User login — Google (in):** `GET /oauth2/authorize` → Google → `GET /oauth2/callback` → consumer redirect with a code → `POST /oauth2/token` (`grant_type=authorization_code` + PKCE) → user JWT + refresh token.
 - **User login — local (in):** `POST /v1/register` then `POST /oauth2/token` (`grant_type=password`) → the same user JWT + refresh token (RQ-0002).
+- **A person's own account (in):** `GET /v1/me/sign-in`, `PUT /v1/me/password`, `DELETE /v1/me/identities/google/:id` (`routes/me-routes.ts` → `services/users.ts`), `GET /v1/me/sign-ins`, `DELETE /v1/me/sign-ins/:id`, `POST /v1/me/sign-ins/end-others` (→ `services/sign-ins.ts`), with their own token; each act is audited as theirs and recorded in the `self` seat.
 - **Token refresh / revoke (in):** `POST /oauth2/token` (`grant_type=refresh_token`); `POST /oauth2/revoke`.
 - **Verification (out):** consumers fetch `GET /.well-known/jwks.json` and verify tokens by `kid` (e.g. maestro's JWT verifier at its authenticated edge).
 - **The record (out):** every registry act → outbox items (same transaction) → the relay (`service/src/record/relay.ts` in-process, or `service/src/relay/lambda.ts` on a schedule) → maestro's archive + `events.fifo`. `spine-verify <archive> --workspace <ws>` verifies it with everything off.

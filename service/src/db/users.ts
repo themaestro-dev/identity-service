@@ -231,6 +231,37 @@ export function users(db: Db) {
       tx.delete(emailKey(user.email));
       for (const identity of user.identities ?? []) tx.delete(identityKey(identity.provider, identity.subject));
       if (user.namedGoogleEmail) tx.delete(namedGoogleKey(user.namedGoogleEmail));
+    },
+
+    /**
+     * A person's own change of password, inside the act's transaction: `ConditionFailed('user')` unless the
+     * password is still the one they proved and nobody disabled the account since.
+     */
+    changePasswordIn(tx: Transaction, id: string, provedHash: string, set: Pick<UserDocument, 'passwordHash' | 'passwordUpdatedAt' | 'failedAttempts' | 'lockedUntil' | 'updatedAt'>): void {
+      tx.update(userKey(id), { set: toAttributes(set) as Record<string, unknown> }, {
+        condition: '#proved = :proved AND #state <> :disabled',
+        names: { '#proved': 'passwordHash', '#state': 'status' },
+        values: { ':proved': provedHash, ':disabled': 'disabled' },
+        label: 'user'
+      });
+    },
+
+    /**
+     * What `setIdentities` writes when one identity goes, inside the act's transaction and on the condition
+     * that the account is as the caller read it: the same identities, not disabled and, where the password
+     * is what remains, still holding one. So two removals at once cannot together leave no way in.
+     */
+    removeIdentityIn(tx: Transaction, user: UserDocument, identity: FederatedIdentity, now: Date, opts: { passwordRemains: boolean }): void {
+      tx.delete(identityKey(identity.provider, identity.subject), {
+        condition: 'attribute_not_exists(#pk) OR #ref = :ref', names: { '#pk': 'pk', '#ref': 'ref' }, values: { ':ref': user._id }, label: 'identity'
+      });
+      const left = user.identities.filter((i) => !(i.provider === identity.provider && i.subject === identity.subject));
+      tx.update(userKey(user._id), { set: { identities: toAttributes(left), updatedAt: now } }, {
+        condition: `#read = :read AND #state <> :disabled${opts.passwordRemains ? ' AND attribute_exists(#proved)' : ''}`,
+        names: { '#read': 'identities', '#state': 'status', ...(opts.passwordRemains ? { '#proved': 'passwordHash' } : {}) },
+        values: { ':read': toAttributes(user.identities), ':disabled': 'disabled' },
+        label: 'user'
+      });
     }
   };
 }
