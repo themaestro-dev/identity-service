@@ -35,6 +35,7 @@ import type { OAuthClientDocument } from '../models/oauth-client.js';
 import type { UserDocument } from '../models/user.js';
 import type { ApplicationDocument } from '../models/application.js';
 import type { OAuthAuthorizationDocument } from '../models/oauth-authorization.js';
+import { languageOf, type Language } from '../look/words.js';
 import { ConditionFailed, type Store } from '../db/index.js';
 import { ensureClientPrincipal, ensureUserPrincipal, mintPrincipalId, principalRow, realmOf, selfContext, createRecorder, withRecordTransaction } from '../record/index.js';
 
@@ -274,6 +275,10 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
     return { client };
   }
 
+  /** Where the browser is sent to sign in with Google for one login. */
+  const googleAuthorizeUrl = (record: { googleState: string; nonce: string }): string =>
+    getGoogleIdp().buildAuthorizationUrl({ state: record.googleState, nonce: record.nonce, scope: GOOGLE_SCOPE });
+
   async function startAuthorization(input: StartAuthorizationInput): Promise<StartAuthorizationResult> {
     if ((input.codeChallengeMethod ?? 'S256') !== 'S256') {
       throw new InvalidRequestError('Only the S256 PKCE method is supported');
@@ -291,9 +296,9 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
     // client or for those it names (ADR-0025), otherwise this service's own local-credential IdP
     // (RQ-0002) — so an install with no external IdP is still able to log a human in, rather than
     // failing the browser leg outright. A client with neither genuinely cannot serve an interactive
-    // login, and says so.
+    // login, and says so. A client named to offer both gets a page with Google and the form (below).
     const federated = isGoogleConfigured() && (CONFIG.google.federatedClients.length === 0 || CONFIG.google.federatedClients.includes(client._id));
-    const idpKind: 'google' | 'local' = federated ? 'google' : 'local';
+    let idpKind: 'google' | 'local' | 'both' = federated ? 'google' : 'local';
     if (idpKind === 'local' && !CONFIG.auth.localIdpEnabled) {
       throw new InvalidRequestError('No interactive login is configured on this service');
     }
@@ -307,6 +312,14 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
     const application = await requireApplication(store, client);
     resolveUserAudience(client, application, input.resource);
 
+    // Both ways on one page (maestro ADR-0101 §8): a client named for it, with Google and the local IdP
+    // there, of an application that gives a person one subject whichever they take. The start-up check
+    // refuses a listed client without that; one registered or changed since is served as if not listed.
+    if (CONFIG.google.offerBothClients.includes(client._id) && isGoogleConfigured() && CONFIG.auth.localIdpEnabled) {
+      if (application.accountSubject) idpKind = 'both';
+      else deps.logger?.warn?.({ clientId: client._id }, 'client is named to offer both ways, but its application does not ask for the account id as subject');
+    }
+
     const requestedScope = input.scope ?? [];
     const allowedScopes = new Set(client.scopes ?? []);
     const scope = requestedScope.filter((s) => allowedScopes.has(s));
@@ -314,7 +327,7 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
     const issuedAt = nowFn();
     const googleState = randomToken();
     const nonce = randomToken();
-    const loginToken = idpKind === 'local' ? randomToken() : undefined;
+    const loginToken = idpKind === 'google' ? undefined : randomToken();
     const expiresAt = new Date(issuedAt.getTime() + CONFIG.oauth.authorizationTtlSec * 1000);
 
     await store.authorizations.create({
@@ -336,12 +349,12 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
     });
 
     deps.logger?.info?.({ clientId: client._id, idp: idpKind }, 'started user authorization');
-    if (idpKind === 'local') {
-      return { mode: 'login', loginToken: loginToken as string, clientName: client.name, redirectUri: input.redirectUri, application };
+    if (idpKind === 'google') {
+      return { mode: 'redirect', redirectTo: googleAuthorizeUrl({ googleState, nonce }) };
     }
     return {
-      mode: 'redirect',
-      redirectTo: getGoogleIdp().buildAuthorizationUrl({ state: googleState, nonce, scope: GOOGLE_SCOPE })
+      mode: 'login', loginToken: loginToken as string, clientName: client.name, redirectUri: input.redirectUri, application,
+      ...(idpKind === 'both' ? { googleUrl: googleAuthorizeUrl({ googleState, nonce }) } : {})
     };
   }
 
@@ -351,14 +364,31 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
    * consumes the login nor reveals anything the consumer did not already supply. Null when the login is
    * unknown, expired, or already used.
    */
-  async function getLoginContext(loginToken: string): Promise<{ redirectUri: string; clientName?: string; application?: ApplicationDocument } | null> {
+  async function getLoginContext(loginToken: string): Promise<{ redirectUri: string; clientName?: string; application?: ApplicationDocument; googleUrl?: string } | null> {
     if (!loginToken) return null;
     const record = await pendingByLoginToken(loginToken);
     if (!record?.consumerRedirectUri) return null;
     if (record.expiresAt && record.expiresAt.getTime() < nowFn().getTime()) return null;
     const client = await store.clients.get(record.clientId);
     const application = client?.applicationId ? await store.applications.get(client.applicationId) : null;
-    return { redirectUri: record.consumerRedirectUri, clientName: client?.name, application: application ?? undefined };
+    return {
+      redirectUri: record.consumerRedirectUri, clientName: client?.name, application: application ?? undefined,
+      ...(record.idp === 'both' ? { googleUrl: googleAuthorizeUrl(record) } : {})
+    };
+  }
+
+  /**
+   * The language to refuse a sign-in in, from whatever handle the browser came back with — a login that is
+   * finished or expired included, since that is when it is refused. English when nothing says otherwise.
+   */
+  async function getLoginLanguage(handle: { loginToken?: string; state?: string }): Promise<Language> {
+    const record = handle.loginToken
+      ? await store.authorizations.getByLoginToken(handle.loginToken)
+      : handle.state ? await store.authorizations.getByState(handle.state) : null;
+    if (!record) return 'en';
+    const client = await store.clients.get(record.clientId);
+    const application = client?.applicationId ? await store.applications.get(client.applicationId) : null;
+    return languageOf(application ?? undefined);
   }
 
   /**
@@ -376,7 +406,7 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
     if (!record || record.expiresAt.getTime() < nowFn().getTime()) {
       throw new AccessDeniedError('Login session is invalid or expired');
     }
-    if (record.idp !== 'local') {
+    if (record.idp === 'google') {
       throw new AccessDeniedError('This authorization does not use local login');
     }
     // Re-check at submit: an operator may have disabled the local IdP mid-flight.
@@ -389,7 +419,7 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
     // Single-use: the form handle dies with the login it authorized; a local login's subject IS the user
     // record id. A form submitted twice finds the login no longer pending.
     const code = randomToken();
-    const authenticated = await store.authorizations.authenticate(record, { code, email: user.email, sub: user._id, emailVerified: user.emailVerified === true });
+    const authenticated = await store.authorizations.authenticate(record, { idp: 'local', code, email: user.email, sub: user._id, emailVerified: user.emailVerified === true });
     if (!authenticated) {
       throw new AccessDeniedError('Login session is invalid or expired');
     }
@@ -411,6 +441,10 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
     const record = found && found.status === 'pending' ? found : null;
     // No trusted redirect target without a matching, unexpired record — deny outright.
     if (!record || record.expiresAt.getTime() < nowFn().getTime()) {
+      throw new AccessDeniedError('Authorization state is invalid or expired');
+    }
+    // A login the local form alone answers never went to Google, so nothing comes back for it from there.
+    if (record.idp === 'local') {
       throw new AccessDeniedError('Authorization state is invalid or expired');
     }
 
@@ -440,7 +474,7 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
       }
 
       const code = randomToken();
-      const authenticated = await store.authorizations.authenticate(record, { code, email: identity.email, sub: identity.sub, emailVerified: identity.emailVerified });
+      const authenticated = await store.authorizations.authenticate(record, { idp: 'google', code, email: identity.email, sub: identity.sub, emailVerified: identity.emailVerified });
       if (!authenticated) {
         throw new AccessDeniedError('Authorization state is invalid or expired');
       }
@@ -1045,6 +1079,7 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
     startAuthorization,
     completeLocalLogin,
     getLoginContext,
+    getLoginLanguage,
     handleGoogleCallback,
     issueAuthorizationCodeToken,
     issuePasswordToken,

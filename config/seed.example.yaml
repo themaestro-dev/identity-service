@@ -18,6 +18,7 @@ applications:
     name: Demo
     audience: demo-workspace             # inherited by the app's credentials as the token `aud`
     # accountSubject: true               # `sub` is the person's account id, for Google and a password alike
+    # language: nl                       # the sign-in page's own words; `en`, also the default
     roles:                               # the app's role catalogue → assignable per user → token `roles`
       - { key: member, name: Member }
       - { key: admin, name: Admin }

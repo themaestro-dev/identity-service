@@ -56,6 +56,11 @@ describe.skipIf(!hasRepoTree)('deployment config actually reaches the container'
     expect(interpolatedByCompose().has('APPROVAL_ANSWER_CLIENTS')).toBe(true);
   });
 
+  // Dropped, a client meant to offer both ways would keep offering one, with no error anywhere (US-0576).
+  it('forwards GOOGLE_AND_PASSWORD_CLIENTS, without which no sign-in page offers both', () => {
+    expect(interpolatedByCompose().has('GOOGLE_AND_PASSWORD_CLIENTS')).toBe(true);
+  });
+
   // Unset does not refuse: a dropped value leaves every client's operator token accepted (US-0423).
   it('forwards ADMIN_OPERATOR_CLIENTS, whose absence accepts an operator token of any client', () => {
     expect(interpolatedByCompose().has('ADMIN_OPERATOR_CLIENTS')).toBe(true);

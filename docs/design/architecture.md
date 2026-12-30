@@ -2,7 +2,7 @@
 title: Architecture
 summary: How identity-service is built — the service, SDK, React widget, and admin console; the token-issuance flow; the deployment/application model; and the authenticated management plane.
 status: current
-last_updated: 2026-07-09
+last_updated: 2026-12-30
 owners: [architect]
 related:
   - docs/reference/api.md
@@ -85,7 +85,7 @@ flowchart LR
 
 ## OAuth 2.0 Architecture Highlights
 
-- **Token Endpoint** (`/oauth2/token`) supports the client-credentials grant (machine tokens) and, for user login, the authorization-code (Google SSO via OIDC + PKCE — RQ-0001), refresh-token, and password (local email/password IdP — RQ-0002) grants. The browser legs are `/oauth2/authorize` and `/oauth2/callback`; `/oauth2/revoke` revokes a refresh token and its session; `/v1/register` is local self-service registration. All user grants issue the same `email`+`sub` token, with the person's maestro principal id as `prn` (ADR-0022). Additional grants plug into the OAuth server module. The two pages a person sees — sign in and set a password — are rendered by one shell (`look/page.ts`) in the application's [look](../reference/api.md#an-applications-look), else the realm's, inside a frame no look can change; every look passes one validator (`look/rules.ts`, `look/logo.ts`) on write, preview, start-up and render (maestro ADR-0088 §3).
+- **Token Endpoint** (`/oauth2/token`) supports the client-credentials grant (machine tokens) and, for user login, the authorization-code (Google SSO via OIDC + PKCE — RQ-0001), refresh-token, and password (local email/password IdP — RQ-0002) grants. The browser legs are `/oauth2/authorize` and `/oauth2/callback`; `/oauth2/revoke` revokes a refresh token and its session; `/v1/register` is local self-service registration. All user grants issue the same `email`+`sub` token, with the person's maestro principal id as `prn` (ADR-0022). Additional grants plug into the OAuth server module. A client may offer Google and a password on one sign-in page (`GOOGLE_AND_PASSWORD_CLIENTS`); an application may ask for the account id as `sub`, whichever way, and say its pages' language (maestro ADR-0101 §7–§8). The two pages a person sees — sign in and set a password — are rendered by one shell (`look/page.ts`) in the application's [look](../reference/api.md#an-applications-look), else the realm's, inside a frame no look can change; every look passes one validator (`look/rules.ts`, `look/logo.ts`) on write, preview, start-up and render (maestro ADR-0088 §3).
 - **Key Management** – Active keys are generated automatically; optional AES-256-GCM encryption at rest is available when `OAUTH_KEY_PASSPHRASE` is configured.
 - **Data Collections**
   - `applications` – The first-class product objects (ADR-0020): `name`, the default `audience`, the **role catalogue** (`roles: [{ key, name?, description? }]` — ADR-0019), and the **protected-resource registry** (`resources: [<absolute URI>]` — ADR-0009 §5). Users are assigned to an application; its credentials authenticate *as* it.

@@ -199,7 +199,8 @@ export async function runSeed({ config, store, operatorEmail, record, now = new 
     // file naming an application must restate both in full or it silently empties them.
     await store.applications.upsert(app.id, {
       name: app.name, audience: app.audience, roles: app.roles ?? [], resources: app.resources ?? [],
-      ...(app.accountSubject !== undefined ? { accountSubject: app.accountSubject } : {})
+      ...(app.accountSubject !== undefined ? { accountSubject: app.accountSubject } : {}),
+      ...(app.language !== undefined ? { language: app.language } : {})
     }, now);
     appsUpserted++;
   }

@@ -2,7 +2,7 @@
 title: Deployment
 summary: How identity-service is deployed — the Terraform module in terraform/ (one DynamoDB table, the service on Lambda behind an HTTP API, a relay and a backup Lambda), applied by the tenant's pipeline (maestro ADR-0016/0017; nothing here deploys); what a deployment needs, the compose stack for a laptop, seeding, backups & recovery, and provisioning the management-plane admin client + MCP server.
 status: current
-last_updated: 2026-09-20
+last_updated: 2026-12-30
 owners: [architect]
 related:
   - docs/design/architecture.md
@@ -81,6 +81,11 @@ whoever holds a role that may write it (below).
 - `GOOGLE_FEDERATED_CLIENTS` — **optional**, comma-separated client ids whose browser login goes to Google;
   the others keep the local form ([ADR-0025](../design/decisions/0025-google-can-federate-one-client-at-a-time.md)).
   Empty means every client's, as before. The password grant is unaffected either way.
+- `GOOGLE_AND_PASSWORD_CLIENTS` — **optional**, comma-separated client ids whose sign-in page offers Google
+  first and a password beside it ([tenant config](tenant-config.md#google-and-a-password-on-one-page)). A
+  client named here gets both whatever `GOOGLE_FEDERATED_CLIENTS` says of it. Its application must have
+  `accountSubject` set **first**, or the service does not start and names the client. Without a Google app it
+  gets the form alone; with the local IdP off it is served as a client not named here.
 - `PUBLIC_PAGES_BASE_URL` — **optional**, the origin the sign-in page is advertised on when that is not the
   issuer's host. Route `GET /oauth2/authorize` and `POST /oauth2/authorize/login` on it to the service
   ([deployment configuration](tenant-config.md#the-sign-in-page-on-a-domain-of-its-own)). Unset: the issuer.

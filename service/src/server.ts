@@ -14,6 +14,7 @@ import { createConnectionRouter } from './routes/connection-routes.js';
 import { createApprovalRouter } from './routes/approval-routes.js';
 import { createPrincipalRouter } from './routes/principal-routes.js';
 import { warnIfNoAnswerClients } from './services/approvals.js';
+import { assertBothWaysClients } from './services/sign-in-ways.js';
 import { verifyOwnToken } from './core/own-token.js';
 import { warnIfAnyClientMayOperate } from './core/admin-auth.js';
 import passwordRoutes from './routes/password-routes.js';
@@ -61,6 +62,8 @@ async function bootstrap() {
   // The table must answer before the server listens: a wrong name or an unreachable endpoint fails the
   // start, not the first request (and the bundle smoke reads this failure as the database step).
   await connectStore();
+  // A client that offers both Google and a password needs one subject per person (maestro ADR-0101 §8).
+  await assertBothWaysClients(store, CONFIG.google.offerBothClients, logger);
 
   app.get('/health', (_req, res) => {
     res.json({ status: 'ok', uptime: process.uptime() });

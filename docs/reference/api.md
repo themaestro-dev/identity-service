@@ -234,12 +234,28 @@ loopback rule, no second host — before anything else is shown; a request whose
 is `400 invalid_request`, with no page and no redirect.
 
 On success: `302` to Google, or the first-party sign-in page (`200`) where this service authenticates the person
-itself. The page says what is being signed in to, so a person does not type a password into a form that does not
+itself — or where the client [offers both](#both-ways-on-one-page). The page says what is being signed in to, so a person does not type a password into a form that does not
 say where it leads: with no look, the **name of the client** (the credential's `name`, escaped) above the form;
 with one, the **application's** registered name, in the issuer's frame ([an application's look](#an-applications-look)).
 On a bad/unregistered request: a JSON OAuth error (no redirect, since an unvalidated `redirect_uri` is never
 trusted) — except that an **unknown client** gets a page in the realm's look, with the same `401`, where the realm
 has one.
+
+### Both ways on one page
+
+A client named in `GOOGLE_AND_PASSWORD_CLIENTS` gets one page: **Google** first, as a link to Google's
+authorize address, and the address-and-password form folded under it (a `<details>`, opened without a script).
+Either way finishes the one login started, **once**: the other then gets `403 access_denied`. A wrong password
+answers `401` with the page again, the form open, the error above it and Google still to choose. A client that
+offers one way behaves as above (maestro ADR-0101 §8).
+
+### Language
+
+The service's own words on the sign-in page, on its preview, in its frame and in the errors of a sign-in are in
+the application's `language` (`nl`, or `en`, which is also what none means). `error` codes are the same in every
+language; `error_description` is translated on the sign-in page and on a refusal of
+`POST /oauth2/authorize/login` or `GET /oauth2/callback` that has a translation. A look's words are never
+translated. The set-password page, the unknown-client page and rate-limit answers are English.
 
 ---
 
@@ -813,13 +829,14 @@ and the [admin console](../../console/README.md) all sit on the same service lay
 |---|---|---|
 | `GET /applications` | `admin:clients` | List applications (each with its `name`, default `audience`, and role catalogue — ADR-0020). |
 | `GET /applications/{id}` | `admin:clients` | Read one application. |
-| `POST /applications` | `admin:clients` | Create an application (ADR-0020): body `{ id?, name, audience?, roles?, resources?, accountSubject? }` — `roles: AppRole[]` is the app's **role catalogue** (`AppRole = { key, name?, description? }`, ADR-0019); `audience` is the default token `aud`; `resources: string[]` is the **protected-resource registry** (ADR-0009 Phase 2). |
+| `POST /applications` | `admin:clients` | Create an application (ADR-0020): body `{ id?, name, audience?, roles?, resources?, accountSubject?, language? }` — `roles: AppRole[]` is the app's **role catalogue** (`AppRole = { key, name?, description? }`, ADR-0019); `audience` is the default token `aud`; `resources: string[]` is the **protected-resource registry** (ADR-0009 Phase 2). |
 | `DELETE /applications/{id}` | `admin:clients` | Delete an application. |
 | `GET /applications/{id}/roles` | `admin:clients` | Read the application's role catalogue (`AppRole[]`, ADR-0019). |
 | `PUT /applications/{id}/roles` | `admin:clients` | Replace the application's role catalogue (`{ roles: AppRole[] }`, ADR-0019). A role a member holds cannot be dropped: `409 role_held` ([what the plane refuses](#what-the-plane-refuses)). |
 | `GET /applications/{id}/resources` | `admin:clients` | Read the application's protected-resource registry (`string[]`, ADR-0009 Phase 2). |
 | `PUT /applications/{id}/resources` | `admin:clients` | Replace it (`{ resources: string[] }`). Each entry must be an absolute, fragment-free URI — a `resource` indicator is exact-string-matched, so anything else could never match what a client sends and is refused `400 invalid_input`. |
-| `PUT /applications/{id}/account-subject` | `admin:clients` | Set whether its tokens carry the person's account id as [the subject](#the-subject): `{ accountSubject: true \| false }`; `GET /applications/{id}` shows it. Changing it changes what a Google sign-in is called from the next token on. |
+| `PUT /applications/{id}/account-subject` | `admin:clients` | Set whether its tokens carry the person's account id as [the subject](#the-subject): `{ accountSubject: true \| false }`; `GET /applications/{id}` shows it. Changing it changes what a Google sign-in is called from the next token on. Turning it off is `409 offers_both_ways` while a client of the application is in `GOOGLE_AND_PASSWORD_CLIENTS`, as is registering such a client under an application without it. |
+| `PUT /applications/{id}/language` | `admin:clients` | Set the [language](#language) of its sign-in page: `{ language: "en" \| "nl" \| null }`; `null` removes it. |
 | `GET /applications/{id}/members` | `admin:clients` | List the users assigned to this application and their app-scoped roles (ADR-0019). |
 | `GET /applications/{id}/credentials` | `admin:clients` | List the OAuth-client **credentials** under this application (ADR-0020). |
 | `GET /applications/{id}/look` | `admin:clients` | Read the application's look on the sign-in pages: [an application's look](#an-applications-look). |

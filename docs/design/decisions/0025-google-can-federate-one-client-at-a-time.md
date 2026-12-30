@@ -29,3 +29,11 @@ The second consequence above, that a person with both has two subjects, no longe
 `accountSubject` (maestro ADR-0101 (`art-x4jemfqz74`) §7;
 [API](../../reference/api.md#the-subject)).
 
+## Note, 2026-12-30: a client may offer both
+
+`GOOGLE_FEDERATED_CLIENTS` keeps its meaning. Beside it, `GOOGLE_AND_PASSWORD_CLIENTS` names the clients whose
+sign-in page offers Google first and a password beside it (maestro
+ADR-0101 (`art-x4jemfqz74`) §8). The way is then recorded as `both` when the
+authorization starts, and as the one the person took when it finishes. Each such client's application must ask
+for the account id as subject, or the service does not start.
+

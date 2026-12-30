@@ -5,6 +5,7 @@ import { rotateSigningKey, listPublicKeys } from '../utils/key-store.js';
 import { activeSessionsOf, endSessionsInBatches, SessionsCutShort } from './person-sessions.js';
 import { generateInviteCode, inviteCodeDigest, deriveInviteStatus } from './invites.js';
 import { operatorStanding, OPERATOR_GUARD } from './operators.js';
+import { LANGUAGES, type Language } from '../look/words.js';
 import type { Logger } from '../utils/logger.js';
 import type { AppRole, ApplicationDocument, AssignmentDocument, OAuthClientDocument, UserDocument } from '../models/index.js';
 import { ConditionFailed, type Store, type Transaction } from '../db/index.js';
@@ -83,6 +84,8 @@ export interface CreateApplicationInput {
   resources?: string[];
   /** Tokens carry the person's account id as `sub`, however they signed in (maestro ADR-0101 §7). */
   accountSubject?: boolean;
+  /** The language of its sign-in page's own words; English when absent (maestro ADR-0101 §8). */
+  language?: Language;
 }
 
 /** A credential under an application (ADR-0020) — an OAuth client (web / machine-runtime / CI). */
@@ -146,6 +149,11 @@ function newSecret(): string {
 function requireBoolean(value: unknown, field: string): boolean {
   if (typeof value !== 'boolean') throw new AdminServiceError(`${field} must be true or false`, 400, 'invalid_input');
   return value;
+}
+
+function requireLanguage(value: unknown): Language {
+  if (!LANGUAGES.includes(value as Language)) throw new AdminServiceError(`language must be one of ${LANGUAGES.join(', ')}`, 400, 'invalid_input');
+  return value as Language;
 }
 
 /** The roles a machine credential declares in its `claims.roles` — its seats on maestro's record. */
@@ -346,6 +354,7 @@ export function createAdminService(deps: AdminServiceDependencies) {
     const roles = normalizeRoleCatalogue(input.roles);
     const resources = normalizeResources(input.resources);
     const accountSubject = input.accountSubject === undefined ? undefined : requireBoolean(input.accountSubject, 'accountSubject');
+    const language = input.language === undefined || input.language === null ? undefined : requireLanguage(input.language);
     const applicationId = input.id?.trim() || randomUUID();
     // An application id names the application on maestro's record (ADR-0022, `SeatOccupancyChanged`)
     // and must be a body token there; refused here rather than at the first assignment.
@@ -353,7 +362,8 @@ export function createAdminService(deps: AdminServiceDependencies) {
     try {
       await store.applications.create({
         _id: applicationId, name: input.name, audience: input.audience, roles, resources,
-        ...(accountSubject !== undefined ? { accountSubject } : {})
+        ...(accountSubject !== undefined ? { accountSubject } : {}),
+        ...(language !== undefined ? { language } : {})
       }, nowFn());
     } catch (err) {
       if (err instanceof ConditionFailed) throw new AdminServiceError(`Application '${applicationId}' already exists`, 409, 'application_exists');
@@ -419,10 +429,29 @@ export function createAdminService(deps: AdminServiceDependencies) {
    */
   async function setApplicationAccountSubject(applicationId: string, value: unknown): Promise<boolean> {
     const accountSubject = requireBoolean(value, 'accountSubject');
+    // Turned off under a client that offers both ways, the service would not start again.
+    if (!accountSubject) {
+      const both = (await store.clients.list(applicationId)).map((c) => c._id).filter((id) => CONFIG.google.offerBothClients.includes(id));
+      if (both.length > 0) {
+        throw new AdminServiceError(
+          `${both.join(', ')} offers Google and a password, which needs the account id as subject. Take it out of GOOGLE_AND_PASSWORD_CLIENTS first.`,
+          409, 'offers_both_ways'
+        );
+      }
+    }
     const updated = await store.applications.update(applicationId, { accountSubject, updatedAt: nowFn() });
     if (!updated) throw new AdminServiceError('Application not found', 404, 'application_not_found');
     deps.logger?.info?.({ applicationId, accountSubject }, 'admin set application account subject');
     return accountSubject;
+  }
+
+  /** The language of an application's sign-in page (maestro ADR-0101 §8); `null` removes it, which is English. */
+  async function setApplicationLanguage(applicationId: string, value: unknown): Promise<Language | null> {
+    const language = value === null ? null : requireLanguage(value);
+    const updated = await store.applications.update(applicationId, { language: language ?? undefined, updatedAt: nowFn() });
+    if (!updated) throw new AdminServiceError('Application not found', 404, 'application_not_found');
+    deps.logger?.info?.({ applicationId, language }, 'admin set application language');
+    return language;
   }
 
   // --- Credentials (OAuth clients under an application) ---
@@ -448,6 +477,13 @@ export function createAdminService(deps: AdminServiceDependencies) {
     if (!application) throw new AdminServiceError('Application not found', 404, 'application_not_found');
 
     const clientId = input.id?.trim() || randomUUID();
+    // A client already named to offer both ways needs one subject per person, or the service does not start.
+    if (CONFIG.google.offerBothClients.includes(clientId) && !application.accountSubject) {
+      throw new AdminServiceError(
+        `${clientId} is named in GOOGLE_AND_PASSWORD_CLIENTS, so its application must have accountSubject set first.`,
+        409, 'offers_both_ways'
+      );
+    }
     const secret = newSecret();
     const recorder = recorderFor(ctx);
     const kind = clientPrincipalKind({ grantTypes: input.grantTypes, claims: input.claims });
@@ -1164,7 +1200,7 @@ export function createAdminService(deps: AdminServiceDependencies) {
 
   return {
     listApplications, getApplication, createApplication, deleteApplication, getApplicationRoles, setApplicationRoles,
-    getApplicationResources, setApplicationResources, setApplicationAccountSubject,
+    getApplicationResources, setApplicationResources, setApplicationAccountSubject, setApplicationLanguage,
     listClients, createClient, rotateClientSecret, deleteClient,
     listUsers, createUser, resetUserPassword, setUserStatus, unlockUser, deleteUser,
     linkUserIdentity, unlinkUserIdentity, nameGoogleEmail, takeBackGoogleEmail,

@@ -16,6 +16,7 @@ import {
   buttonText, FONT_STACKS, parseLook, standsOutOn,
   type ApplicationLook, type LookColors, type LookLogo, type RealmLook
 } from './rules.js';
+import { WORDS, type Language } from './words.js';
 
 export function escapeHtml(value: string): string {
   return value
@@ -34,7 +35,7 @@ export interface Frame {
   realm: { name?: string; host: string };
 }
 
-export type FramedApplication = Pick<ApplicationDocument, '_id' | 'name' | 'look'>;
+export type FramedApplication = Pick<ApplicationDocument, '_id' | 'name' | 'look' | 'language'>;
 
 /** A stored look is checked again before it is put on a page; one that no longer passes is not shown. */
 function kept(application: FramedApplication): ApplicationLook | undefined {
@@ -122,19 +123,21 @@ function links(frame: Frame | undefined): string {
   return list.length ? `\n  <p class="links">${list.join(' ')}</p>` : '';
 }
 
-function footer(frame: Frame | undefined): string {
+function footer(frame: Frame | undefined, language: Language): string {
   if (!frame) return '';
   const { name, host } = frame.realm;
-  const who = name ? `<strong>${escapeHtml(name)}</strong> at <strong>${escapeHtml(host)}</strong>` : `<strong>${escapeHtml(host)}</strong>`;
-  return `\n<footer class="realm">Sign-in is provided by ${who}</footer>`;
+  const words = WORDS[language];
+  const who = name ? `<strong>${escapeHtml(name)}</strong>${words.at}<strong>${escapeHtml(host)}</strong>` : `<strong>${escapeHtml(host)}</strong>`;
+  return `\n<footer class="realm">${words.providedBy} ${who}</footer>`;
 }
 
-const signingInTo = (name: string | undefined): string =>
-  name ? `<p class="client">Signing in to <strong>${escapeHtml(name)}</strong></p>` : '';
+const signingInTo = (name: string | undefined, language: Language = 'en'): string =>
+  name ? `<p class="client">${WORDS[language].signingInTo(escapeHtml(name))}</p>` : '';
 
-function document(page: { title: string; css: string; main: string; frame?: Frame; head?: string }): string {
+function document(page: { title: string; css: string; main: string; frame?: Frame; head?: string; language?: Language }): string {
+  const language = page.language ?? 'en';
   return `<!doctype html>
-<html lang="en">
+<html lang="${language}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -147,7 +150,7 @@ ${page.css}${page.frame ? frameCss(page.frame) : ''}
 <body>
 <main>
   ${page.main}
-</main>${footer(page.frame)}
+</main>${footer(page.frame, language)}
 </body>
 </html>`;
 }
@@ -174,35 +177,76 @@ const SIGN_IN_CSS = `  :root { color-scheme: light dark; }
  */
 const PREVIEW_HEAD = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">\n`;
 
+/** What the page of a client that offers both adds to the sign-in page's own style. */
+const BOTH_CSS = `
+  .google { display: flex; align-items: center; justify-content: center; gap: .6rem; width: 100%; box-sizing: border-box;
+            padding: .6rem; font-weight: 600; color: inherit; text-decoration: none;
+            border: 1px solid GrayText; border-radius: .375rem; }
+  details { margin: 1rem 0 0; }
+  summary { cursor: pointer; font-weight: 600; margin: 0 0 1rem; }
+  .client { margin: 1.25rem 0 0; }`;
+
+/** Google's mark, drawn in the page: nothing is fetched. */
+const GOOGLE_MARK = '<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">'
+  + '<path fill="#4285F4" d="M17.64 9.2c0-.64-.06-1.25-.16-1.84H9v3.48h4.84a4.14 4.14 0 0 1-1.8 2.72v2.26h2.92c1.7-1.57 2.68-3.88 2.68-6.62z"/>'
+  + '<path fill="#34A853" d="M9 18c2.43 0 4.47-.8 5.96-2.18l-2.92-2.26c-.8.54-1.84.86-3.04.86-2.34 0-4.32-1.58-5.03-3.7H.96v2.33A9 9 0 0 0 9 18z"/>'
+  + '<path fill="#FBBC05" d="M3.97 10.72a5.4 5.4 0 0 1 0-3.44V4.95H.96a9 9 0 0 0 0 8.1l3.01-2.33z"/>'
+  + '<path fill="#EA4335" d="M9 3.58c1.32 0 2.5.45 3.44 1.35l2.58-2.59C13.46.89 11.43 0 9 0A9 9 0 0 0 .96 4.95l3.01 2.33C4.68 5.16 6.66 3.58 9 3.58z"/></svg>';
+
 /**
- * The sign-in form. `preview` renders the same page with a look that is not saved: marked as a preview,
- * with no login behind it and a form that submits nowhere (`method="dialog"`, outside any dialog).
+ * The sign-in page, in the application's language. With `googleUrl` it offers Google first and the form
+ * folded under it, open again after a refused password (maestro ADR-0101 §8; design dsn-svdmqxfva9, parts
+ * `sign-in/google`, `sign-in/password`, `sign-in/signing-in-to` and `sign-in/frame`). Google is a link, not
+ * a form, and the fold is the browser's own: the page runs no script and fetches nothing. `preview` renders
+ * the page with a look that is not saved: marked as a preview, with no login behind it and a form that
+ * submits nowhere (`method="dialog"`, outside any dialog).
  */
-export function signInPage(opts: { frame?: Frame; clientName?: string; loginToken?: string; error?: string; preview?: boolean }): string {
-  const { frame, preview } = opts;
+export function signInPage(opts: {
+  frame?: Frame; clientName?: string; loginToken?: string; error?: string; preview?: boolean;
+  language?: Language; googleUrl?: string;
+}): string {
+  const { frame, preview, googleUrl, language = 'en' } = opts;
+  const words = WORDS[language];
   const banner = opts.error
     ? `<p class="error" role="alert">${escapeHtml(opts.error)}</p>`
     : '';
-  // Where the password leads, above the form. Unframed, the client's name as the seed has it; framed, the
-  // application's registered name, which a look cannot write. No name shows no line rather than an empty one.
-  const where = signingInTo(frame ? frame.applicationName : opts.clientName);
-  const note = preview ? '<p class="preview" role="status">Preview: nobody can sign in here, and nothing is saved.</p>\n  ' : '';
+  // Where the password leads. Unframed, the client's name as the seed has it; framed, the application's
+  // registered name, which a look cannot write. No name shows no line rather than an empty one.
+  const where = signingInTo(frame ? frame.applicationName : opts.clientName, language);
+  const note = preview ? `<p class="preview" role="status">${words.preview}</p>\n  ` : '';
   const line = frame?.look.line ? `\n  <p class="line">${escapeHtml(frame.look.line)}</p>` : '';
-  const form = preview
+  const open = preview
     ? '<form method="dialog" autocomplete="off">'
     : `<form method="post" action="/oauth2/authorize/login" autocomplete="on">
     <input type="hidden" name="login_token" value="${escapeHtml(opts.loginToken ?? '')}">`;
-  const main = `${note}${brand(frame)}<h1>${frame?.look.heading ? escapeHtml(frame.look.heading) : 'Sign in'}</h1>${line}
-  ${where}
+  // A folded form takes no focus: the person has not chosen it yet.
+  const focus = preview || (googleUrl && !opts.error) ? '' : ' autofocus';
+  const form = `${open}
+    <label for="email">${words.email}</label>
+    <input id="email" name="email" type="email" autocomplete="username" required${focus}>
+    <label for="password">${words.password}</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+    <button type="submit">${words.submit}</button>
+  </form>`;
+  const heading = `${note}${brand(frame)}<h1>${frame?.look.heading ? escapeHtml(frame.look.heading) : words.signIn}</h1>${line}`;
+  // One way: where it leads stands above the form. Both: under the two ways, as the design has it.
+  const main = googleUrl
+    ? `${heading}
+  <a class="google" href="${escapeHtml(googleUrl)}">${GOOGLE_MARK}${words.google}</a>
+  <details${opts.error ? ' open' : ''}>
+  <summary>${words.withPassword}</summary>
   ${banner}
   ${form}
-    <label for="email">Email</label>
-    <input id="email" name="email" type="email" autocomplete="username" required${preview ? '' : ' autofocus'}>
-    <label for="password">Password</label>
-    <input id="password" name="password" type="password" autocomplete="current-password" required>
-    <button type="submit">Sign in</button>
-  </form>${links(frame)}`;
-  return document({ title: 'Sign in', css: SIGN_IN_CSS, main, frame, head: preview ? PREVIEW_HEAD : undefined });
+  </details>${links(frame)}
+  ${where}`
+    : `${heading}
+  ${where}
+  ${banner}
+  ${form}${links(frame)}`;
+  return document({
+    title: words.signIn, css: googleUrl ? `${SIGN_IN_CSS}${BOTH_CSS}` : SIGN_IN_CSS, main, frame, language,
+    head: preview ? PREVIEW_HEAD : undefined
+  });
 }
 
 /** What an unknown client gets where the realm has a look; without one, the OAuth error as before. */

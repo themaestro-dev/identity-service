@@ -1,4 +1,5 @@
 import type { ApplicationLook } from '../look/rules.js';
+import type { Language } from '../look/words.js';
 
 /**
  * A role that exists *within* an application (ADR-0019, now app-level per ADR-0020). `key` is the stable
@@ -46,6 +47,11 @@ export interface ApplicationDocument {
    * account id for a password and Google's subject for a Google sign-in (ADR-0012).
    */
   accountSubject?: boolean;
+  /**
+   * The language of the service's own words on the sign-in page, its errors and its frame (maestro
+   * ADR-0101 §8, US-0576). Absent: English.
+   */
+  language?: Language;
   createdAt?: Date;
   updatedAt?: Date;
 }

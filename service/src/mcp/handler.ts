@@ -65,7 +65,7 @@ export const TOOLS: ToolDef[] = [
     name: 'create_application',
     description: 'Register a product as an application (ADR-0020): its audience, role catalogue, and protected-resource registry. Structure only — add its credentials with create_client.',
     areaScope: ADMIN_SCOPES.clients,
-    inputSchema: obj({ id: str, name: str, audience: str, roles: roleCatalogue, resources: strArr, accountSubject: { type: 'boolean' } }, ['name']),
+    inputSchema: obj({ id: str, name: str, audience: str, roles: roleCatalogue, resources: strArr, accountSubject: { type: 'boolean' }, language: { type: 'string', enum: ['en', 'nl'] } }, ['name']),
     handler: (a) => adminService.createApplication(a)
   },
   {

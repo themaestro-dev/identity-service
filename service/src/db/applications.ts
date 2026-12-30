@@ -34,9 +34,10 @@ export function applications(db: Db) {
 
     /**
      * The seed's reconcile: structure replaced every run, `createdAt` kept from the first. `accountSubject`
-     * is set only where the file says it: a file that does not mention it never changes anybody's `sub`.
+     * and `language` are set only where the file says them: a file that does not mention the first never
+     * changes anybody's `sub`.
      */
-    upsert(id: string, fields: Pick<ApplicationDocument, 'name' | 'audience' | 'roles' | 'resources' | 'accountSubject'>, now = new Date()) {
+    upsert(id: string, fields: Pick<ApplicationDocument, 'name' | 'audience' | 'roles' | 'resources' | 'accountSubject' | 'language'>, now = new Date()) {
       const set = toAttributes({ kind: KIND, _id: id, ...fields, updatedAt: now }) as Record<string, unknown>;
       const expr = upsertExpression({ ...set, audience: fields.audience }, { createdAt: now.toISOString() });
       return updateRawItem<ApplicationDocument>(db, applicationKey(id), expr.UpdateExpression, { names: expr.ExpressionAttributeNames, values: expr.ExpressionAttributeValues });

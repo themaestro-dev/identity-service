@@ -3,6 +3,7 @@ import type { Request, Response } from 'express';
 import { adminService, lookService, metricsRecorder, passwordLinkService, store } from '../container.js';
 import { requireAdmin, requireOperator, ADMIN_SCOPES } from '../core/admin-auth.js';
 import { frameFor, pageHeaders, signInPage } from '../look/page.js';
+import { languageOf } from '../look/words.js';
 import { LookRefused } from '../look/rules.js';
 import { AdminServiceError } from '../services/admin.js';
 import { UserServiceError } from '../services/users.js';
@@ -146,6 +147,15 @@ router.put('/applications/:id/account-subject', requireAdmin(ADMIN_SCOPES.client
   } catch (e) { handleError(res, e); }
 });
 
+// The language of its sign-in page's own words (maestro ADR-0101 §8). `null` removes it: English.
+router.put('/applications/:id/language', requireAdmin(ADMIN_SCOPES.clients), async (req, res) => {
+  try {
+    const language = await adminService.setApplicationLanguage(req.params.id, req.body?.language);
+    audit(req, res, 'application.setLanguage', { type: 'application', id: req.params.id }, { language });
+    res.json({ language });
+  } catch (e) { handleError(res, e); }
+});
+
 // The application's look (maestro ADR-0088 §3, US-0415): how the sign-in and set-password pages look for
 // its clients. Read with the other registration reads; written and previewed by the operator alone.
 const lookLimiter = createRateLimiter({
@@ -174,7 +184,7 @@ router.post('/applications/:id/look/preview', lookLimiter, requireAdmin(ADMIN_SC
   try {
     const application = await lookService.preview(req.params.id, req.body?.look);
     const frame = frameFor({ application, realmLook: CONFIG.realmLook, pageBase: CONFIG.oauth.publicPagesBaseUrl ?? CONFIG.auth.jwtIssuer });
-    res.status(200).set(pageHeaders(frame, "'none'")).send(signInPage({ frame, preview: true }));
+    res.status(200).set(pageHeaders(frame, "'none'")).send(signInPage({ frame, preview: true, language: languageOf(application) }));
   } catch (e) { handleError(res, e); }
 });
 

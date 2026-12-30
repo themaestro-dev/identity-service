@@ -324,7 +324,8 @@ with the **same email already exists** in the deployment (e.g. a local-password 
 identity is linked onto it **only when Google reports the email verified**; an unverified-email collision
 is **denied**, never merged (account-takeover guard). Operators can link/unlink identities manually via
 `POST /admin/v1/users/link-identity` / `unlink-identity`. The issued token is unchanged by any of this —
-`sub` stays the Google subject. See [ADR-0012](../design/decisions/0012-federated-identity-and-account-linking.md).
+`sub` stays the Google subject, unless the application asks for the account id (next section). See
+[ADR-0012](../design/decisions/0012-federated-identity-and-account-linking.md).
 
 ### One subject for Google and a password (maestro ADR-0101 §7)
 
@@ -348,6 +349,27 @@ product's records first. Without it, nothing changes.
 A person whose account has another address than their Google one is not recognised by email. Name their Google
 address on the account **before** their first Google sign-in (`POST /admin/v1/users/name-google-email` or the
 MCP tool `name_google_email`; [API](../reference/api.md#the-subject)); otherwise they keep to their password.
+
+### Google and a password on one page
+
+A client may offer both on the service's sign-in page: the Google button first, the address-and-password form
+folded under it, opened without a script. Name it in the deployment's environment:
+
+```bash
+GOOGLE_AND_PASSWORD_CLIENTS=demo-web
+```
+
+Its application must give one subject per person (`accountSubject`, above), so **set that first**: a listed
+client without it stops the start-up. A list in the environment, not the seed, like
+`GOOGLE_FEDERATED_CLIENTS`, which keeps its meaning for every client not named here.
+
+### The language of the sign-in page
+
+An application may set `language: nl` (seed, `POST /admin/v1/applications`, or
+`PUT /admin/v1/applications/{id}/language` with `{ "language": "nl" }`; `null` removes it). The service's own
+words on its sign-in page, the errors of a sign-in and the page's frame are then Dutch; with `en` or none they
+are English. A look's `heading`, `line`, `name` and links are the application's own words and are shown as
+written. A seed file that does not mention it leaves it as it is.
 
 ## Local username/password login (RQ-0002)
 
