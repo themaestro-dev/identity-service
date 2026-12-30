@@ -465,9 +465,11 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
       const identity = await idp.verifyIdToken(idToken, { nonce: record.nonce });
 
       // A new person is made here, or turned away, never at the token exchange: a refusal has a page to show.
-      const refusal = await admit(record, identity);
-      if (refusal) {
-        return { redirectTo: appendError(record.consumerRedirectUri, `signup_${refusal.reason}`), refusal };
+      const turnedBack = await admit(record, identity);
+      // Not a refusal: the same sign-in, started again, may well get in. The application is told apart by it.
+      if (turnedBack === 'try_again') return { redirectTo: appendError(record.consumerRedirectUri, 'signup_try_again') };
+      if (turnedBack) {
+        return { redirectTo: appendError(record.consumerRedirectUri, `signup_${turnedBack.reason}`), refusal: turnedBack };
       }
 
       const code = randomToken();
@@ -498,7 +500,7 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
   async function admit(
     record: OAuthAuthorizationDocument,
     identity: { email: string; sub: string; emailVerified: boolean }
-  ): Promise<HandleCallbackResult['refusal']> {
+  ): Promise<HandleCallbackResult['refusal'] | 'try_again'> {
     const client = await store.clients.get(record.clientId);
     const application = client?.applicationId ? await store.applications.get(client.applicationId) : null;
     if (client && application?.signupPolicy) {
@@ -509,6 +511,7 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
         passHash: record.signupPassHash
       });
       if (arrival.outcome === 'closed') throw new AccessDeniedError('Sign-up is not open');
+      if (arrival.outcome === 'try_again') return 'try_again';
       return arrival.outcome === 'refused' ? { application, reason: arrival.reason, message: arrival.message } : undefined;
     }
 

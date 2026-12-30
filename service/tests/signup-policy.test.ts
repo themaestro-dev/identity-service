@@ -55,7 +55,7 @@ vi.mock('../src/db/index.js', async (importOriginal) => {
 });
 
 import { CONFIG } from '../src/config.js';
-import { Transaction, type Store } from '../src/db/index.js';
+import { Transaction, TransactionConflict, type Store } from '../src/db/index.js';
 import { hashSecret } from '../src/utils/hash.js';
 import logger from '../src/utils/logger.js';
 import oauthRoutes from '../src/routes/oauth-routes.js';
@@ -494,6 +494,100 @@ describe('AC-6: the seed writes a policy\'s first values only', () => {
   it('is in what the realm is dumped to', () => {
     const { applications } = buildSeed([{ _id: 'shop', name: 'The Shop', signupPolicy: policy() }], [], [], [], { includeUsers: false });
     expect(applications[0]).toMatchObject({ signupPolicy: policy() });
+  });
+});
+
+describe('an account deleted between the read and the write is not made again', () => {
+  const identity = { provider: 'google' as const, subject: 'google-new', email: 'new.person@mail.test', emailVerified: true, linkedAt: new Date() };
+  const remove = async (id: string) => {
+    const tx = new Transaction();
+    store.users.delete(tx, (await store.users.get(id))!);
+    await store.commit(tx);
+  };
+
+  it('by linking an identity to it', async () => {
+    const read = await fixtures.user(store, { _id: 'account-1', email: identity.email });
+    await remove('account-1');
+    await expect(store.users.linkIdentity(read, identity, new Date())).rejects.toMatchObject({ label: 'user' });
+    await expect(store.users.linkIdentity(read, identity, new Date(), { evenIfDisabled: true })).rejects.toMatchObject({ label: 'user' });
+    expect(await store.users.get('account-1')).toBeNull();
+    expect(await store.users.getByIdentity('google', identity.subject)).toBeNull();
+    expect((await everyItem(store)).filter((i) => String(i.sk).includes('account-1') || i.ref === 'account-1')).toEqual([]);
+  });
+
+  it('leaves an operator able to link an identity to a disabled account', async () => {
+    const read = await fixtures.user(store, { _id: 'account-1', email: identity.email, status: 'disabled' });
+    await expect(store.users.linkIdentity(read, identity, new Date())).rejects.toMatchObject({ label: 'user' });
+    await createAdminService({ store }).linkUserIdentity(identity.email, { provider: 'google', subject: identity.subject });
+    expect((await store.users.getByIdentity('google', identity.subject))!._id).toBe('account-1');
+  });
+
+  /** A sign-up whose account is deleted, and more, just before its transaction is committed. */
+  async function signUpAcrossADeletion(meanwhile: () => Promise<void> = async () => {}) {
+    await setPolicy(store, policy());
+    await fixtures.user(store, { _id: 'account-1', email: identity.email });
+    const commit = store.commit.bind(store);
+    let deleted = false;
+    const spy = vi.spyOn(store, 'commit').mockImplementation(async (tx) => {
+      if (!deleted && tx.labels.includes('assignment')) {
+        deleted = true;
+        await remove('account-1');
+        await meanwhile();
+      }
+      return commit(tx);
+    });
+    const res = await signIn('shop-web');
+    spy.mockRestore();
+    expect(deleted).toBe(true);
+    expect(await store.users.get('account-1')).toBeNull();
+    expect(await store.assignments.get('account-1', 'shop')).toBeNull();
+    expect((await everyItem(store)).filter((i) => i.ref === 'account-1')).toEqual([]);
+    return res;
+  }
+
+  it('by a sign-up: no row, no claim, no place taken', async () => {
+    // Paused meanwhile too, so that deciding again lets nobody in and what is there is all the attempt left.
+    // Written straight to the record, past the guard: the account's condition alone must stop this commit.
+    const res = await signUpAcrossADeletion(async () => { await setPolicy(store, policy({ paused: true })); });
+    expect((await refusal(res)).back.searchParams.get('error_description')).toBe('signup_paused');
+    expect(await store.users.count()).toBe(0);
+    expect(await store.users.getByIdentity('google', identity.subject)).toBeNull();
+    expect(await week()).toBe(0);
+  });
+
+  it('by a sign-up: the person comes in as somebody new, taking one place', async () => {
+    expect(answered(await signUpAcrossADeletion()).get('code')).toBeTruthy();
+    const made = (await store.users.getByIdentity('google', identity.subject))!;
+    expect(made._id).not.toBe('account-1');
+    expect(await store.users.count()).toBe(1);
+    expect(await week()).toBe(1);
+  });
+});
+
+describe('a sign-up that other sign-ins keep getting in the way of', () => {
+  it('sends the person back to try again, says so in the log, and writes nothing', async () => {
+    await setPolicy(store, policy());
+    const commit = store.commit.bind(store);
+    const spy = vi.spyOn(store, 'commit').mockImplementation(async (tx) => {
+      if (tx.labels.includes('assignment')) throw new TransactionConflict();
+      return commit(tx);
+    });
+    const warned = vi.spyOn(logger, 'warn');
+    const failed = vi.spyOn(logger, 'error');
+    const back = await signIn('shop-web');
+
+    expect(back.status).toBe(302);
+    expect(Object.fromEntries(answered(back))).toEqual({ error: 'access_denied', error_description: 'signup_try_again', state: 'consumer-state' });
+    expect(warned.mock.calls.map((c) => c[1])).toContainEqual(expect.stringContaining('try again'));
+    expect(failed).not.toHaveBeenCalled();
+    expect(await store.users.count()).toBe(0);
+    expect(await week()).toBe(0);
+
+    // The next one, unhindered, gets in.
+    spy.mockRestore();
+    warned.mockRestore();
+    failed.mockRestore();
+    expect(answered(await signIn('shop-web')).get('code')).toBeTruthy();
   });
 });
 

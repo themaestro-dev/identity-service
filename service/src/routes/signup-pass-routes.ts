@@ -16,7 +16,8 @@ import type { JWTPayload } from 'jose';
 import type { Store } from '../db/index.js';
 import { bearerToken } from '../core/own-token.js';
 import { CONFIG } from '../config.js';
-import { createSignupPass, SIGNUP_PASS_SCOPE } from '../services/signup-passes.js';
+import { createSignupPass } from '../services/signup-passes.js';
+import { SIGNUP_PASS_SCOPE } from '../services/signup-rules.js';
 import { createRateLimiter } from '../utils/rate-limit.js';
 import logger from '../utils/logger.js';
 

@@ -30,14 +30,23 @@ const NOT_EXISTS = { condition: 'attribute_not_exists(#pk)', names: { '#pk': 'pk
 const claimedBy = (id: string) => ({ condition: '#ref = :ref', names: { '#ref': 'ref' }, values: { ':ref': id } });
 /** The account still names the address the caller read. */
 const stillNames = (email: string) => ({ condition: '#named = :named', names: { '#named': 'namedGoogleEmail' }, values: { ':named': email } });
-/** The account is there and nobody disabled it since it was read. */
-const NOT_DISABLED = { condition: '#status <> :disabled', names: { '#status': 'status' }, values: { ':disabled': 'disabled' } };
+const EXISTS = { condition: 'attribute_exists(#pk)', names: { '#pk': 'pk' } };
+/**
+ * The account is there and nobody disabled it since it was read. `<>` alone holds for an item that is not
+ * there, and the update would then write a deleted account again, so its existence is asked for too.
+ */
+const NOT_DISABLED = {
+  condition: 'attribute_exists(#pk) AND #status <> :disabled', names: { '#pk': 'pk', '#status': 'status' }, values: { ':disabled': 'disabled' }
+};
 
-/** An identity claimed for the account and appended to what the caller read of it. */
-function addIdentity(tx: Transaction, user: UserDocument, identity: FederatedIdentity, now: Date): void {
+/**
+ * An identity claimed for the account and appended to what the caller read of it. The account must still be
+ * there, and not disabled unless `evenIfDisabled` says an operator is linking it.
+ */
+function addIdentity(tx: Transaction, user: UserDocument, identity: FederatedIdentity, now: Date, opts: { evenIfDisabled?: boolean } = {}): void {
   tx.put(uniqueItem(identityKey(identity.provider, identity.subject), user._id), { ...NOT_EXISTS, label: 'identity' });
   tx.update(userKey(user._id), { set: { identities: toAttributes([...(user.identities ?? []), identity]), lastLoginAt: now, updatedAt: now } }, {
-    ...NOT_DISABLED, label: 'user'
+    ...(opts.evenIfDisabled ? EXISTS : NOT_DISABLED), label: 'user'
   });
 }
 
@@ -157,9 +166,9 @@ export function users(db: Db) {
      * another has it) and appended, as one transaction. `identities` is replaced from what the caller
      * read, so the write is conditioned on that read still being current.
      */
-    async linkIdentity(user: UserDocument, identity: FederatedIdentity, now: Date): Promise<void> {
+    async linkIdentity(user: UserDocument, identity: FederatedIdentity, now: Date, opts: { evenIfDisabled?: boolean } = {}): Promise<void> {
       const tx = new Transaction();
-      addIdentity(tx, user, identity, now);
+      addIdentity(tx, user, identity, now, opts);
       await commit(db, tx);
     },
 
@@ -171,7 +180,7 @@ export function users(db: Db) {
 
     /** Inside the act's transaction, for one that writes nothing on the account: it is still there and not disabled. */
     checkNotDisabled(tx: Transaction, id: string): void {
-      tx.check(userKey(id), { ...NOT_DISABLED, condition: `attribute_exists(#pk) AND ${NOT_DISABLED.condition}`, names: { '#pk': 'pk', ...NOT_DISABLED.names }, label: 'user' });
+      tx.check(userKey(id), { ...NOT_DISABLED, label: 'user' });
     },
 
     /** Replace a user's identities with the given list (and set what else changed), releasing what was dropped. */

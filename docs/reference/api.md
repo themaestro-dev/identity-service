@@ -408,6 +408,10 @@ error=access_denied&error_description=signup_week_full | signup_full | signup_pa
 Nothing about a refused person is written or logged; the only trace is one more on the count of that day and
 reason.
 
+**Try again.** Where so many people arrive at one application at once that a sign-up cannot be completed, the
+browser goes straight back with `error=access_denied&error_description=signup_try_again&state=<yours>`. It is
+no refusal: nothing was written or counted, a pass is not spent, and the same sign-in started again may get in.
+
 **The record.** A sign-up writes `PrincipalRegistered` (a new account) and `SeatOccupancyChanged` to the
 outbox, and one audit entry: `action` `signup`, `targetId` the account, `meta.application`, `meta.role`,
 `meta.pass`. No name, address or Google subject is in either.
@@ -444,7 +448,9 @@ when the person accepts, while the invitation is valid, and sends the browser to
 
 Make one. The token is a `client_credentials` token whose client holds the scope **`signup:passes`**, checked on
 the client's record at every call. A credential with that scope makes passes and can do nothing else here: the
-management plane, `/principals` and `/v1/approvals` refuse it, so give it no other scope.
+management plane, `/principals` and `/v1/approvals` refuse it. **The scope stands alone:** a credential that
+names it with any other is refused where scopes are set (`POST /admin/v1/clients` and the MCP tool
+`create_client`: `400 invalid_input`; the seed: the run stops before writing).
 
 ```http
 POST /v1/signup-passes

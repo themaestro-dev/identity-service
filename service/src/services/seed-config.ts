@@ -6,7 +6,7 @@
 
 import { LANGUAGES, type Language } from '../look/words.js';
 import type { SignupPolicy } from '../models/application.js';
-import { parseSignupPolicy } from './signup-rules.js';
+import { parseSignupPolicy, passScopeProblem } from './signup-rules.js';
 
 const GRANTS_NEEDING_AUDIENCE = new Set(['password', 'authorization_code']);
 
@@ -173,6 +173,8 @@ function parseCredential(c: unknown, where: string, appAudience: string | undefi
     throw new SeedConfigError(`${where} (${c.id}) claims must be an object of additive token claims`);
   }
   const resources = parseCredentialResources(c.resources, `${where} (${c.id})`, cg);
+  const scopeProblem = passScopeProblem(Array.isArray(c.scopes) ? c.scopes : []);
+  if (scopeProblem) throw new SeedConfigError(`${where} (${c.id}): ${scopeProblem}`);
   return {
     id: c.id,
     name: typeof c.name === 'string' ? c.name : c.id,

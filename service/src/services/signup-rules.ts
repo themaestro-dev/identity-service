@@ -4,6 +4,20 @@
  */
 import type { SignupPolicy } from '../models/application.js';
 
+/** The scope that makes sign-up passes, for the credential's own application and nothing else (§6). */
+export const SIGNUP_PASS_SCOPE = 'signup:passes';
+
+/**
+ * What is wrong with a credential's scopes, if anything: `signup:passes` stands alone (maestro ADR-0101 §6),
+ * since a token carries every scope its client holds. Asked wherever a client's scopes are set.
+ */
+export function passScopeProblem(scopes: readonly unknown[]): string | undefined {
+  const words = scopes.flatMap((s) => String(s).split(/\s+/)).filter(Boolean);
+  const others = [...new Set(words.filter((w) => w !== SIGNUP_PASS_SCOPE))];
+  if (!words.includes(SIGNUP_PASS_SCOPE) || others.length === 0) return undefined;
+  return `the scope ${SIGNUP_PASS_SCOPE} stands alone: a credential that makes sign-up passes holds no other (${others.join(', ')}). Register a second credential for the rest.`;
+}
+
 /** Why somebody new was turned away. The counts and the way back to the application are by these. */
 export const REFUSALS = ['week_full', 'full', 'paused'] as const;
 export type Refusal = (typeof REFUSALS)[number];

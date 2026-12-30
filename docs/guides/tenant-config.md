@@ -470,7 +470,7 @@ machine credential, no secret in the file (`rotate_client_secret` issues it):
       - id: demo-invitations
         name: Demo Invitations
         grantTypes: [client_credentials]
-        scopes: [signup:passes]     # makes passes for this application, and nothing else
+        scopes: [signup:passes]     # makes passes for this application, and nothing else; no other scope beside it
         isConfidential: true
 ```
 

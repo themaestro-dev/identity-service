@@ -8,9 +8,6 @@ import { uuidv7 } from '@fps4/maestro-spine';
 import { Transaction, type Store } from '../db/index.js';
 import { sha256Hex } from '../utils/hash.js';
 
-/** The scope that makes passes, for the credential's own application and nothing else. */
-export const SIGNUP_PASS_SCOPE = 'signup:passes';
-
 /** The longest a pass lasts, and how long it lasts when nothing shorter is asked. */
 export const SIGNUP_PASS_MAX_SECONDS = 30 * 60;
 

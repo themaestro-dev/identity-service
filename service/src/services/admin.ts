@@ -6,6 +6,7 @@ import { activeSessionsOf, endSessionsInBatches, SessionsCutShort } from './pers
 import { generateInviteCode, inviteCodeDigest, deriveInviteStatus } from './invites.js';
 import { operatorStanding, OPERATOR_GUARD } from './operators.js';
 import { LANGUAGES, type Language } from '../look/words.js';
+import { passScopeProblem } from './signup-rules.js';
 import type { Logger } from '../utils/logger.js';
 import type { AppRole, ApplicationDocument, AssignmentDocument, OAuthClientDocument, UserDocument } from '../models/index.js';
 import { ConditionFailed, type Store, type Transaction } from '../db/index.js';
@@ -478,6 +479,8 @@ export function createAdminService(deps: AdminServiceDependencies) {
     if (input.claims !== undefined && (typeof input.claims !== 'object' || input.claims === null || Array.isArray(input.claims))) {
       throw new AdminServiceError('claims must be an object', 400, 'invalid_input');
     }
+    const scopeProblem = passScopeProblem(input.scopes ?? []);
+    if (scopeProblem) throw new AdminServiceError(`The credential was not registered: ${scopeProblem}`, 400, 'invalid_input');
     const application = await store.applications.get(input.applicationId);
     if (!application) throw new AdminServiceError('Application not found', 404, 'application_not_found');
 
@@ -696,7 +699,7 @@ export function createAdminService(deps: AdminServiceDependencies) {
           email: identity.identityEmail?.trim().toLowerCase(),
           emailVerified: identity.emailVerified ?? false,
           linkedAt: nowFn()
-        }, nowFn());
+        }, nowFn(), { evenIfDisabled: true });   // an operator may prepare a disabled account
       } catch (err) {
         if (err instanceof ConditionFailed && err.label === 'identity') throw new AdminServiceError('Identity is already linked to another user', 409, 'identity_linked');
         throw err;

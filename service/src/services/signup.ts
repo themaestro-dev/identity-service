@@ -48,7 +48,12 @@ export type Arrival =
   /** Somebody new to the realm whom this sign-in may not make. Nothing is written or counted. */
   | { outcome: 'closed' }
   /** Turned away by a limit or the pause, with the operator's sentence where one is written. */
-  | { outcome: 'refused'; reason: Refusal; message?: string };
+  | { outcome: 'refused'; reason: Refusal; message?: string }
+  /** Other sign-ins kept moving what this one read, until it stopped trying. Nothing is written or counted. */
+  | { outcome: 'try_again' };
+
+/** How often a sign-up is decided again when another request moved what it read. */
+const ATTEMPTS = 3;
 
 export interface ArrivalInput {
   applicationId: string;
@@ -214,9 +219,14 @@ export function createSignupService(deps: SignupDependencies) {
           deps.logger?.info?.({ applicationId: input.applicationId, reason: err.reason }, 'sign-up refused');
           return { outcome: 'refused', reason: err.reason, message: err.policy.messages?.[MESSAGE_OF[err.reason]] };
         }
+        if (!(err instanceof ConditionFailed || err instanceof TransactionConflict)) throw err;
         // Another request moved what this one read (the same person twice, a pass spent): decide again.
-        if ((err instanceof ConditionFailed || err instanceof TransactionConflict) && attempt < 3) continue;
-        throw err;
+        if (attempt < ATTEMPTS) continue;
+        deps.logger?.warn?.(
+          { applicationId: input.applicationId, attempts: ATTEMPTS, conflict: err.message },
+          'sign-up not completed: other sign-ins kept moving what it read; the person is sent back to try again'
+        );
+        return { outcome: 'try_again' };
       }
     }
   }

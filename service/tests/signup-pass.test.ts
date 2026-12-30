@@ -59,6 +59,9 @@ import { createSignupPassRouter } from '../src/routes/signup-pass-routes.js';
 import { createPrincipalRouter } from '../src/routes/principal-routes.js';
 import { createApprovalRouter } from '../src/routes/approval-routes.js';
 import { verifyOwnToken } from '../src/core/own-token.js';
+import { handleRpc } from '../src/mcp/handler.js';
+import { createAdminService } from '../src/services/admin.js';
+import { parseSeedConfig } from '../src/services/seed-config.js';
 import { CORS_FORBIDDEN, corsErrorHandler } from '../src/utils/cors.js';
 import { weekStart } from '../src/services/signup-rules.js';
 import { weekCounter } from '../src/services/signup.js';
@@ -285,6 +288,39 @@ describe('AC-5: the credential makes passes and nothing else', () => {
       body: new URLSearchParams({ grant_type: 'client_credentials', client_id: 'shop-passes', client_secret: SECRET, scope: 'admin' }).toString()
     });
     expect(res.status).toBe(400);
+  });
+});
+
+describe('AC-5: the scope stands alone wherever scopes are set', () => {
+  const input = (scopes: string[]) => ({ applicationId: 'shop', id: 'mixed', name: 'Mixed', grantTypes: ['client_credentials'], scopes });
+  const MIXED = [['signup:passes', 'admin'], ['telemetry:write', 'signup:passes'], ['signup:passes admin']];
+
+  it.each(MIXED)('the admin API refuses %s with %s', async (...scopes) => {
+    await expect(createAdminService({ store }).createClient(input(scopes))).rejects.toMatchObject({
+      status: 400, message: expect.stringContaining('signup:passes stands alone')
+    });
+    expect(await store.clients.get('mixed')).toBeNull();
+  });
+
+  it('the MCP tool refuses it, naming the scope, and takes it alone', async () => {
+    await fixtures.user(store, { _id: 'op-1', email: 'operator@example.test' });
+    const rpc = async (scopes: string[]) => {
+      const res = await handleRpc({ id: 1, method: 'tools/call', params: { name: 'create_client', arguments: input(scopes) } }, { kind: 'operator', subject: 'op-1', scopes: ['admin'] });
+      return res!.result as { isError?: boolean; content: Array<{ text: string }> };
+    };
+    const refused = await rpc(['signup:passes', 'admin']);
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0].text).toContain('signup:passes');
+    expect(await store.clients.get('mixed')).toBeNull();
+    expect((await rpc(['signup:passes'])).isError).toBeUndefined();
+    expect((await store.clients.get('mixed'))!.scopes).toEqual(['signup:passes']);
+  });
+
+  it('the seed refuses the file', () => {
+    const file = (scopes: string[]) => ({ applications: [{ id: 'shop', name: 'The Shop', credentials: [{ id: 'mixed', grantTypes: ['client_credentials'], scopes }] }] });
+    expect(() => parseSeedConfig(file(['signup:passes', 'admin']))).toThrow(/signup:passes stands alone.*admin/);
+    expect(() => parseSeedConfig(file(['signup:passes']))).not.toThrow();
+    expect(() => parseSeedConfig(file(['admin', 'telemetry:write']))).not.toThrow();
   });
 });
 

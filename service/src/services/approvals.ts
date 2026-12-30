@@ -39,7 +39,7 @@ import {
   type RecordConfig
 } from '../record/index.js';
 import type { Logger } from '../utils/logger.js';
-import { SIGNUP_PASS_SCOPE } from './signup-passes.js';
+import { SIGNUP_PASS_SCOPE } from './signup-rules.js';
 
 /** A refusal with its HTTP status and machine code; the route maps it. */
 export class ApprovalError extends Error {
