@@ -38,7 +38,7 @@ export function principalStatusOf(user: { status?: string }): PrincipalStatus {
 }
 
 /** The registry row for a new principal — what an act registers in its own transaction. */
-export function principalRow(id: string, kind: PrincipalKind, status: PrincipalStatus, subjectType: 'user' | 'client', subjectId: string, now: Date): PrincipalDocument {
+export function principalRow(id: string, kind: PrincipalKind, status: PrincipalStatus, subjectType: PrincipalDocument['subjectType'], subjectId: string, now: Date): PrincipalDocument {
   return { _id: id, kind, status, subjectType, subjectId, createdAt: now, updatedAt: now };
 }
 

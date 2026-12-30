@@ -23,6 +23,10 @@
  * That person is registered first (by themselves, `source: seed`) if the file introduces them, so the
  * bootstrap operator's own registration is the first event of a fresh realm. A re-run emits only what
  * changed — a new credential, a role that changed hands — never the whole file again.
+ *
+ * A pipeline that applies the seed calls {@link runSeed} with `pipeline` in place of the person (maestro
+ * US-0586): its acts are the pipeline's, a workload principal, and the deployment's `MAESTRO_ACCOUNTABLE`
+ * answers for them.
  */
 import process from 'process';
 import { randomUUID, randomBytes } from 'crypto';
@@ -30,13 +34,14 @@ import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { parse as parseYaml } from 'yaml';
 import { uuidv7 } from '@fps4/maestro-spine';
-import { getStore, type Store } from '../src/db/index.js';
+import { getStore, type Store, type Transaction } from '../src/db/index.js';
 import { hashSecret } from '../src/utils/hash.js';
 import { CONFIG } from '../src/config.js';
 import { parseSeedConfig, type SeedConfig, type SeedCredential, type SeedUser } from '../src/services/seed-config.js';
 import { assertPasswordPolicy, normalizeEmail } from '../src/services/users.js';
 import { createSignupPolicyService } from '../src/services/signup-policy.js';
 import {
+  ActRefused,
   clientPrincipalKind,
   createRecorder,
   ensureClientPrincipal,
@@ -48,6 +53,7 @@ import {
   selfContext,
   withRecordTransaction,
   type Act,
+  type KnownPrincipal,
   type RecordConfig
 } from '../src/record/index.js';
 
@@ -119,13 +125,18 @@ export function seatChanges(principal: string, application: string, before: read
   return acts;
 }
 
-export interface SeedRunDeps {
+/** Who runs the seed, and so who its acts are attributed to: a person by their email, or a pipeline by its name. */
+export type SeedActor =
+  | { operatorEmail: string; pipeline?: never }
+  /** A name the pipeline keeps from run to run, such as `deploy-acme`: the same name is the same principal. */
+  | { pipeline: string; operatorEmail?: never };
+
+export type SeedRunDeps = SeedActor & {
   config: SeedConfig;
   store: Store;
-  operatorEmail: string;
   record: RecordConfig;
   now?: Date;
-}
+};
 
 export interface SeedRunReport {
   appsUpserted: number;
@@ -134,6 +145,7 @@ export interface SeedRunReport {
   usersSkipped: number;
   assignmentsUpserted: number;
   eventsEmitted: number;
+  /** The principal the run's acts are attributed to: the operator's, or the pipeline's. */
   operatorPrincipalId: string;
 }
 
@@ -186,12 +198,29 @@ export async function assertSubjects(
   }
 }
 
-export async function runSeed({ config, store, operatorEmail, record, now = new Date() }: SeedRunDeps): Promise<SeedRunReport> {
+/**
+ * The principal a pipeline acts as (ADR-0022 §4): the workload bound to its name, or, until it has one, the
+ * one its first transaction registers. Refused where no person of this realm answers for it.
+ */
+async function pipelinePrincipal(store: Store, pipeline: string, accountable: string | undefined): Promise<KnownPrincipal> {
+  const refused = (why: string) => new ActRefused(`The pipeline \`${pipeline}\` cannot act: ${why}.`);
+  if (!accountable) throw refused('no person is configured as answerable for this deployment\'s automation (MAESTRO_ACCOUNTABLE)');
+  const person = await store.principals.get(accountable);
+  const user = person?.kind === 'human' && person.status === 'active' ? await store.users.get(person.subjectId) : null;
+  if (!user || user.status === 'disabled') throw refused(`\`${accountable}\`, configured as answerable (MAESTRO_ACCOUNTABLE), is not an active person of this realm`);
+  const bound = await store.principals.getBySubject('pipeline', pipeline);
+  return { id: bound?._id ?? mintPrincipalId('workload'), kind: 'workload' };
+}
+
+export async function runSeed({ config, store, operatorEmail, pipeline, record, now = new Date() }: SeedRunDeps): Promise<SeedRunReport> {
   const realm = realmOf(record.workspaceId);
   const correlation_id = uuidv7(); // one per run: every event the seed records carries it
   let appsUpserted = 0, clientsUpserted = 0, usersCreated = 0, usersSkipped = 0, assignmentsUpserted = 0, eventsEmitted = 0;
 
-  // Before anything is written: every declared id must agree with the realm, or the run stops whole.
+  // Before anything is written: who is acting is settled or refused, and every declared id must agree with the
+  // realm, or the run stops whole.
+  if (!operatorEmail === !pipeline) throw new Error('The seed is run by a person (operatorEmail) or by a pipeline (pipeline): name exactly one');
+  const automation = pipeline ? await pipelinePrincipal(store, pipeline, record.accountable) : undefined;
   await assertSubjects(store, config.users);
 
   for (const app of config.applications) {
@@ -208,11 +237,11 @@ export async function runSeed({ config, store, operatorEmail, record, now = new 
 
   // The operator first (ADR-0022): the person every other act of this run is attributed to. If the file
   // introduces them, their own registration — by themselves, in the `self` seat — is the run's first
-  // event; otherwise they must already exist in the pool.
-  const seededOperator = config.users.find((u) => normalizeEmail(u.email) === operatorEmail);
-  let operator: { _id: string; principalId?: string; status?: string } | null = await store.users.getByEmail(operatorEmail);
+  // event; otherwise they must already exist in the pool. A pipeline's run has no operator.
+  const seededOperator = operatorEmail ? config.users.find((u) => normalizeEmail(u.email) === operatorEmail) : undefined;
+  let operator: { _id: string; principalId?: string; status?: string } | null = operatorEmail ? await store.users.getByEmail(operatorEmail) : null;
   let operatorCreatedHere = false;
-  if (!operator && seededOperator) {
+  if (!operator && seededOperator && operatorEmail) {
     const principalId = mintPrincipalId('human');
     const userId = seededOperator.id ?? randomUUID();
     operator = await withRecordTransaction(store, async (tx) => {
@@ -228,10 +257,21 @@ export async function runSeed({ config, store, operatorEmail, record, now = new 
     usersCreated++;
     operatorCreatedHere = true;
   }
-  if (!operator) throw new Error(`The operator ${operatorEmail} is neither in the pool nor in the seed file; pass --as=<email> naming an existing user`);
-  const operatorPrincipal = await ensureUserPrincipal(store, operator);
-  const ctx = operatorContext(operatorPrincipal, correlation_id);
-  const recorder = createRecorder({ store, config: record, ...ctx });
+  if (!operator && !automation) throw new Error(`The operator ${operatorEmail} is neither in the pool nor in the seed file; pass --as=<email> naming an existing user`);
+  const actor = automation ?? await ensureUserPrincipal(store, operator!);
+  const recorder = createRecorder({ store, config: record, ...operatorContext(actor, correlation_id) });
+  // A pipeline is registered, by itself, in the first transaction that records for it. Asked in every one: a
+  // caller that holds the writes back (a plan's rehearsal) has registered nothing, and is judged as the apply is.
+  const emit = async (tx: Transaction, acts: Act[]): Promise<void> => {
+    const registration: Act[] = [];
+    if (pipeline && !(await store.principals.get(actor.id))) {
+      store.principals.register(tx, principalRow(actor.id, 'workload', 'active', 'pipeline', pipeline, now));
+      registration.push({ type: 'PrincipalRegistered', subject: actor.id, body: { kind: 'workload', source: 'seed', realm } });
+    }
+    eventsEmitted += (await recorder.emit(tx, [...registration, ...acts])).length;
+  };
+  // Like the operator, the pipeline is on the record before anything else is written.
+  if (pipeline) await withRecordTransaction(store, (tx) => emit(tx, []));
 
   for (const app of config.applications) {
     // Each credential (OAuth client) under the application. Structure is reconciled every run; the
@@ -253,7 +293,7 @@ export async function runSeed({ config, store, operatorEmail, record, now = new 
       await withRecordTransaction(store, async (tx) => {
         store.clients.upsert(tx, c.id, update.$set, { ...(update.$setOnInsert ?? {}), ...(principalId ? { principalId } : {}) }, now);
         if (principalId && kind) store.principals.register(tx, principalRow(principalId, kind, 'active', 'client', c.id, now));
-        eventsEmitted += (await recorder.emit(tx, acts)).length;
+        await emit(tx, acts);
       });
       clientsUpserted++;
     }
@@ -264,7 +304,7 @@ export async function runSeed({ config, store, operatorEmail, record, now = new 
   const policies = createSignupPolicyService({ store, now: () => now });
   for (const app of config.applications) {
     if (app.signupPolicy) {
-      await policies.setIfAbsent(app.id, app.signupPolicy, { subject: operator._id, prn: operatorPrincipal.id, method: 'SEED', path: 'seed' });
+      await policies.setIfAbsent(app.id, app.signupPolicy, { subject: pipeline ?? operator!._id, prn: actor.id, method: 'SEED', path: 'seed' });
     }
   }
 
@@ -287,7 +327,7 @@ export async function runSeed({ config, store, operatorEmail, record, now = new 
           status: u.status ?? 'active', failedAttempts: 0, passwordUpdatedAt: now, principalId, createdAt: now, updatedAt: now
         });
         store.principals.register(tx, principalRow(principalId, 'human', u.status === 'disabled' ? 'suspended' : 'active', 'user', userId, now));
-        eventsEmitted += (await recorder.emit(tx, [{ type: 'PrincipalRegistered', subject: principalId, body: { kind: 'human', source: 'seed', realm } }])).length;
+        await emit(tx, [{ type: 'PrincipalRegistered', subject: principalId, body: { kind: 'human', source: 'seed', realm } }]);
       });
       usersCreated++;
     }
@@ -304,13 +344,13 @@ export async function runSeed({ config, store, operatorEmail, record, now = new 
           createdBy: before?.createdBy ?? 'seed', createdAt: before?.createdAt ?? now, updatedAt: now
         });
         const wasActive = before && before.status !== 'suspended' ? (before.roles ?? []) : [];
-        eventsEmitted += (await recorder.emit(tx, seatChanges(principal.id, a.application, wasActive, a.roles ?? [], 'O0'))).length;
+        await emit(tx, seatChanges(principal.id, a.application, wasActive, a.roles ?? [], 'O0'));
       });
       assignmentsUpserted++;
     }
   }
 
-  return { appsUpserted, clientsUpserted, usersCreated, usersSkipped, assignmentsUpserted, eventsEmitted, operatorPrincipalId: operatorPrincipal.id };
+  return { appsUpserted, clientsUpserted, usersCreated, usersSkipped, assignmentsUpserted, eventsEmitted, operatorPrincipalId: actor.id };
 }
 
 // Only hit the table when run as a script — importing the pure helpers (tests) must not.
