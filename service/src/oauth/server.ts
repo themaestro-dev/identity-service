@@ -31,6 +31,7 @@ import { verifySecret, sha256Hex } from '../utils/hash.js';
 import { getActiveKeyPair } from '../utils/key-store.js';
 import { verifyPkceS256 } from './pkce.js';
 import { createGoogleIdp, type GoogleIdp } from './google.js';
+import { countFailedPassword } from '../services/lockout.js';
 import type { OAuthClientDocument } from '../models/oauth-client.js';
 import type { UserDocument } from '../models/user.js';
 import type { ApplicationDocument } from '../models/application.js';
@@ -614,14 +615,7 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
     }
 
     if (!verifySecret(password, user.passwordHash)) {
-      let failedAttempts = (user.failedAttempts ?? 0) + 1;
-      let lockedUntil = user.lockedUntil ?? null;
-      if (failedAttempts >= CONFIG.auth.password.maxFailedAttempts) {
-        lockedUntil = new Date(now.getTime() + CONFIG.auth.password.lockoutMinutes * 60 * 1000);
-        failedAttempts = 0;
-        deps.logger?.info?.({ userId: user._id }, 'user locked after failed logins');
-      }
-      await store.users.update(user._id, { failedAttempts, lockedUntil, updatedAt: now });
+      await countFailedPassword(store, user, now, deps.logger);
       throw genericDenied();
     }
 

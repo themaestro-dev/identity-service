@@ -61,6 +61,7 @@ identity-service is **maestro's principal registry**: it emits `PrincipalRegiste
 - **Machine token (in):** `POST /oauth2/token` (`grant_type=client_credentials`) → `oauthServer.issueClientCredentialsToken`.
 - **User login — Google (in):** `GET /oauth2/authorize` → Google → `GET /oauth2/callback` → consumer redirect with a code → `POST /oauth2/token` (`grant_type=authorization_code` + PKCE) → user JWT + refresh token.
 - **User login — local (in):** `POST /v1/register` then `POST /oauth2/token` (`grant_type=password`) → the same user JWT + refresh token (RQ-0002).
+- **A person's own account (in):** `GET /v1/me/sign-in`, `PUT /v1/me/password`, `DELETE /v1/me/identities/google/:id` (`routes/me-routes.ts` → `services/users.ts`), with their own token; each act is audited as theirs and recorded in the `self` seat.
 - **Token refresh / revoke (in):** `POST /oauth2/token` (`grant_type=refresh_token`); `POST /oauth2/revoke`.
 - **Verification (out):** consumers fetch `GET /.well-known/jwks.json` and verify tokens by `kid` (e.g. maestro's JWT verifier at its authenticated edge).
 - **The record (out):** every registry act → outbox items (same transaction) → the relay (`service/src/record/relay.ts` in-process, or `service/src/relay/lambda.ts` on a schedule) → maestro's archive + `events.fifo`. `spine-verify <archive> --workspace <ws>` verifies it with everything off.

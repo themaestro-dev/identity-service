@@ -32,6 +32,12 @@ related:
 > batch of sessions ended, with its audit-log entry. A call cut short by a failed write records what had
 > ended by then. The rest of this decision stands.
 
+> **Amended (2026-12-30), with a person's own ways of signing in (maestro ADR-0088 §4, story US-0413):**
+> `PrincipalProfileChanged@1` also names `field: password` (a person changed their own password) and
+> `field: google_identity` (they removed a linked Google identity of theirs), by the person in the `self`
+> seat, in the change's transaction, never with a value. An operator's linking and unlinking stay without an
+> event, as *Interim* says.
+
 ## Context
 
 maestro's design names this service as **the principal registry**: the place every component resolves a

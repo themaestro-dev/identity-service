@@ -136,6 +136,14 @@ export interface EndConnectionResult {
   message: string;
 }
 
+/** A person's ways of signing in (US-0413). */
+export interface SignInWays {
+  /** Whether they hold a password. */
+  password: boolean;
+  /** Each linked identity, by an opaque id (never the provider's subject), its provider and the address it gave. */
+  identities: Array<{ id: string; provider: 'google'; email: string | null }>;
+}
+
 /**
  * How the sign-in and set-password pages look for one application's clients (maestro ADR-0088 §3,
  * US-0415). Every field is optional. The service checks each write and each preview and refuses one that
@@ -393,6 +401,42 @@ export class ComponentAuthClient {
       accessTokenLifetimeMinutes: response.access_token_lifetime_minutes,
       message: response.message
     };
+  }
+
+  /**
+   * The person's own ways of signing in (maestro ADR-0088 §4, US-0413). `token` is the person's own access
+   * token, from any application of the realm. `GET /v1/me/sign-in`.
+   */
+  async getSignInWays(token: string): Promise<SignInWays> {
+    return this.request<SignInWays>(`${this.baseUrl}/v1/me/sign-in`, { method: 'GET', headers: this.bearer(token), skipDefaultAuth: true });
+  }
+
+  /**
+   * Change the person's own password with the one they hold; their other sign-ins keep running (US-0413).
+   * `PUT /v1/me/password`. A refusal throws with `details.error`: `wrong_password` (counts toward the
+   * lockout), `weak_password`, `account_locked`, or `no_password` (a set-password link sets a first one).
+   */
+  async changePassword(token: string, params: { current: string; next: string }): Promise<void> {
+    await this.request(`${this.baseUrl}/v1/me/password`, {
+      method: 'PUT',
+      headers: this.bearer(token),
+      body: JSON.stringify({ current: params.current, next: params.next }),
+      skipDefaultAuth: true
+    });
+  }
+
+  /**
+   * Remove a Google identity linked to the person, by the id `getSignInWays` gave, and answer the ways left
+   * (US-0413). `DELETE /v1/me/identities/google/{id}`. Refused with `details.error` `only_way` while it is
+   * their only way of signing in. A later verified Google sign-in under the account's own address links
+   * again.
+   */
+  async removeGoogleIdentity(token: string, identityId: string): Promise<SignInWays> {
+    if (!identityId) throw new Error('identityId is required to remove an identity');
+    return this.request<SignInWays>(
+      `${this.baseUrl}/v1/me/identities/google/${encodeURIComponent(identityId)}`,
+      { method: 'DELETE', headers: this.bearer(token), skipDefaultAuth: true }
+    );
   }
 
   /**

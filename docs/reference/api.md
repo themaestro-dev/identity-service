@@ -570,6 +570,63 @@ Content-Type: application/json
 
 ---
 
+## How a person signs in — `GET /v1/me/sign-in`, `PUT /v1/me/password`, `DELETE /v1/me/identities/google/{id}`
+
+A person looks after their own ways of signing in with their own token (maestro ADR-0088 §4, US-0413). The
+operator's routes (`/admin/v1/users/reset-password`, `/users/unlink-identity`) are unchanged.
+
+- **Authentication**: `Authorization: Bearer <access token>` — the person's own user token, of **any**
+  application of this realm, as for `GET /v1/me`. No route takes a user id: the account is the token's.
+- **Bounded**: a call is counted per IP (`CONNECTIONS_REQUESTS_PER_IP_PER_MINUTE`, 60) and in all
+  (`CONNECTIONS_REQUESTS_GLOBAL_PER_MINUTE`, 300) before the token is checked, and per person
+  (`CONNECTIONS_REQUESTS_PER_PERSON_PER_MINUTE`, 20) after it. Over a limit: `429 slow_down` with
+  `Retry-After`, and nothing was read or changed. The count is apart from the connections routes' own.
+
+`GET /v1/me/sign-in` answers, `Cache-Control: no-store`:
+
+```json
+{ "password": true, "identities": [ { "id": "9f2c…", "provider": "google", "email": "person@example.test" } ] }
+```
+
+`id` is opaque and names the identity to its person only; the provider's subject is never given. `email` is
+the address the provider gave, or `null`.
+
+`PUT /v1/me/password` takes `{ "current": …, "next": … }` and answers `204`. The new password meets the
+realm's rules (`AUTH_PASSWORD_MIN_LENGTH`); the old one no longer signs them in; **no sign-in ends**. A wrong
+`current` changes nothing and counts toward the lockout exactly as a failed sign-in does.
+
+`DELETE /v1/me/identities/google/{id}` unlinks the identity, as `/users/unlink-identity` does, and answers
+the ways left (the shape of the `GET`). Another way of signing in must remain: a second identity, or a
+password where `AUTH_LOCAL_IDP_ENABLED` is not `false`. A refresh of a sign-in made with that identity is then
+refused (`invalid_grant`), and where that sign-in's `sub` is Google's, its access token stops naming anybody
+on `/v1/me`. A later Google sign-in with a **verified address that is the account's own** links the identity
+again ([ADR-0012](../design/decisions/0012-federated-identity-and-account-linking.md)); one under another
+address does not find the account.
+
+**Recorded as the person's own.** A change leaves one audit-log entry — `user.password_changed` or
+`user.identity_removed`, `targetType` `user`, `principalSubject` the token's `sub`, `meta.seat` `self` and
+`own: true`, no address and no subject — and, with the record wired, one `PrincipalProfileChanged` (`field`
+`password` or `google_identity`, never a value) in the `self` seat, both in the change's own transaction.
+
+SDK: `getSignInWays(token)`, `changePassword(token, { current, next })` and
+`removeGoogleIdentity(token, id)` of `@themaestro-dev/identity-service-sdk`.
+
+### Errors
+
+- `400 invalid_request` – the body is not a JSON object holding `current` and `next`.
+- `400 weak_password` – `next` breaks the realm's password rules; `current` was not looked at.
+- `400 wrong_password` – the current password is not right.
+- `401` – no bearer token, or one this service cannot verify or that has expired.
+- `403` – a machine token, or a token naming no active user of this realm.
+- `403 account_locked` – too many failed attempts; try again after the lockout.
+- `404 not_found` (`DELETE`) – no identity of theirs has this id.
+- `409 no_password` (`PUT`) – they hold no password: a set-password link is how a first password is set.
+- `409 only_way` (`DELETE`) – it is their only way of signing in; nothing changes.
+- `409 user_changed` – the account changed while this was being done; read it and try again.
+- `429 slow_down` – over a limit above.
+
+---
+
 ## `GET /v1/me/connections` and `DELETE /v1/me/connections/{clientId}` — a person's own assistants' sign-ins
 
 A person sees which of their own assistants are signed in to an application, and ends one, with the token they

@@ -1,10 +1,12 @@
 import { randomUUID } from 'crypto';
 import { CONFIG } from '../config.js';
-import { hashSecret } from '../utils/hash.js';
+import { hashSecret, sha256Hex, verifySecret } from '../utils/hash.js';
 import { inviteCodeDigest } from './invites.js';
-import type { AssignmentDocument, InviteDocument, UserDocument } from '../models/index.js';
+import type { AssignmentDocument, FederatedIdentity, InviteDocument, UserDocument } from '../models/index.js';
 import type { Logger } from '../utils/logger.js';
 import { ConditionFailed, type Store, type Transaction } from '../db/index.js';
+import { countFailedPassword } from './lockout.js';
+import { ownActEntry } from './own-act.js';
 import { createRecorder, ensureUserPrincipal, mintPrincipalId, principalRow, realmOf, selfContext, withRecordTransaction, type Act, type ActContext, type RecordConfig } from '../record/index.js';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/;
@@ -77,6 +79,25 @@ export function assertLocalIdpEnabled(): void {
     throw new UserServiceError('Local password login is not enabled', 400, 'local_idp_disabled');
   }
 }
+
+/** A person's ways of signing in, as they see them. */
+export interface SignInWays {
+  /** Whether they hold a password. */
+  password: boolean;
+  identities: Array<{ id: string; provider: FederatedIdentity['provider']; email: string | null }>;
+}
+
+/**
+ * What names a linked identity to its person: derived from the account and the identity, so it says
+ * nothing of the provider's subject and names nothing on anybody else's account.
+ */
+export const identityIdOf = (userId: string, identity: Pick<FederatedIdentity, 'provider' | 'subject'>): string =>
+  sha256Hex(`identity:${userId}:${identity.provider}:${identity.subject}`).slice(0, 32);
+
+export const signInWaysOf = (user: UserDocument): SignInWays => ({
+  password: Boolean(user.passwordHash),
+  identities: (user.identities ?? []).map((i) => ({ id: identityIdOf(user._id, i), provider: i.provider, email: i.email ?? null }))
+});
 
 export type UserService = ReturnType<typeof createUserService>;
 
@@ -242,5 +263,99 @@ export function createUserService(deps: UserServiceDependencies) {
     return kept;
   }
 
-  return { registerUser, setName };
+  const changedSince = () => new UserServiceError('Your account changed while this was being done; try again', 409, 'user_changed');
+
+  /**
+   * The person's own change of password, with the one they hold. Their other sign-ins keep running. A
+   * wrong current password changes nothing and counts toward the lockout as a failed sign-in does. The
+   * audit entry and, with the record wired, `PrincipalProfileChanged` (which part, never a value) are
+   * written with the new password or not at all. `ctx` and `subject` are the person's own.
+   */
+  async function changePassword(ctx: ActContext | undefined, userId: string, input: { current: unknown; next: unknown }, subject: string): Promise<void> {
+    const user = await store.users.get(userId);
+    if (!user || user.status === 'disabled') throw new UserServiceError('User not found', 404, 'user_not_found');
+    const held = user.passwordHash;
+    if (!held) {
+      throw new UserServiceError('You hold no password to change. A set-password link is how a first password is set.', 409, 'no_password');
+    }
+    const { current, next } = input;
+    if (typeof current !== 'string' || !current || typeof next !== 'string') {
+      throw new UserServiceError('current and next are your current password and the new one', 400, 'invalid_request');
+    }
+    // Before the current password is looked at, so that a refused new one says nothing about it.
+    assertPasswordPolicy(next);
+    const at = nowFn();
+    if (user.lockedUntil && user.lockedUntil.getTime() > at.getTime()) {
+      throw new UserServiceError('Account is temporarily locked', 403, 'account_locked');
+    }
+    if (!verifySecret(current, held)) {
+      await countFailedPassword(store, user, at, deps.logger);
+      throw new UserServiceError('The current password is not right', 400, 'wrong_password');
+    }
+
+    const passwordHash = hashSecret(next);
+    const record = deps.record;
+    const act = ctx ?? (record ? selfContext(await ensureUserPrincipal(store, user)) : undefined);
+    try {
+      await withRecordTransaction(store, async (tx: Transaction) => {
+        store.users.changePasswordIn(tx, user._id, held, { passwordHash, passwordUpdatedAt: at, failedAttempts: 0, lockedUntil: null, updatedAt: at });
+        store.audit.put(tx, ownActEntry({
+          at, action: 'user.password_changed', method: 'PUT', path: '/v1/me/password', userId: user._id, subject, principal: act?.actor.principal
+        }));
+        if (record && act) {
+          const recorder = createRecorder({ store, config: record, ...act, logger: deps.logger, now: () => at.toISOString() });
+          await recorder.emit(tx, [{ type: 'PrincipalProfileChanged', subject: act.actor.principal, body: { field: 'password' } }]);
+        }
+      }, deps.logger);
+    } catch (err) {
+      if (err instanceof ConditionFailed && err.label === 'user') throw changedSince();
+      throw err;
+    }
+    deps.logger?.info?.({ userId: user._id }, 'a person changed their own password');
+  }
+
+  /**
+   * The person removes a Google identity linked to them, as the admin plane's unlink does, while another
+   * way of signing in remains: a second identity, or a password where the deployment takes passwords.
+   * Answers the ways that are left.
+   */
+  async function removeIdentity(ctx: ActContext | undefined, userId: string, identityId: string, subject: string): Promise<SignInWays> {
+    const at = nowFn();
+    const record = deps.record;
+    let act = ctx;
+    if (record && !act) {
+      const user = await store.users.get(userId);
+      if (user) act = selfContext(await ensureUserPrincipal(store, user));
+    }
+    try {
+      const left = await withRecordTransaction(store, async (tx: Transaction) => {
+        const user = await store.users.get(userId);
+        const identity = user?.identities.find((i) => identityIdOf(user._id, i) === identityId);
+        if (!user || user.status === 'disabled' || !identity) {
+          throw new UserServiceError('No linked identity of yours has this id', 404, 'not_found');
+        }
+        const remaining = user.identities.filter((i) => i !== identity);
+        if (remaining.length === 0 && !(user.passwordHash && CONFIG.auth.localIdpEnabled)) {
+          throw new UserServiceError('This is your only way of signing in, so it cannot be removed', 409, 'only_way');
+        }
+        store.users.removeIdentityIn(tx, user, identity, at, { passwordRemains: remaining.length === 0 });
+        store.audit.put(tx, ownActEntry({
+          at, action: 'user.identity_removed', method: 'DELETE', path: `/v1/me/identities/${identity.provider}/${identityId}`,
+          userId: user._id, subject, principal: act?.actor.principal, meta: { provider: identity.provider, identity: identityId }
+        }));
+        if (record && act) {
+          const recorder = createRecorder({ store, config: record, ...act, logger: deps.logger, now: () => at.toISOString() });
+          await recorder.emit(tx, [{ type: 'PrincipalProfileChanged', subject: act.actor.principal, body: { field: 'google_identity' } }]);
+        }
+        return { ...user, identities: remaining };
+      }, deps.logger);
+      deps.logger?.info?.({ userId }, 'a person removed a linked identity of their own');
+      return signInWaysOf(left);
+    } catch (err) {
+      if (err instanceof ConditionFailed) throw changedSince();
+      throw err;
+    }
+  }
+
+  return { registerUser, setName, changePassword, removeIdentity };
 }
