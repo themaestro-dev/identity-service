@@ -5,7 +5,8 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { runSeed } from '../scripts/seed.js';
 import { parseSeedConfig } from '../src/services/seed-config.js';
-import type { Store } from '../src/db/index.js';
+import { Transaction, type Store } from '../src/db/index.js';
+import { principalRow } from '../src/record/index.js';
 import { testStore, type TestStore } from './helpers/store.js';
 
 const record = { workspaceId: 'ws-identity-test', consequenceClass: 'c1' };
@@ -122,6 +123,44 @@ describe('seed: a pipeline acting', () => {
   it('is refused, writing nothing, where the answerable person is disabled', async () => {
     await t.store.users.update(personId, { status: 'disabled' });
     await refused(person, /is not an active person of this realm/);
+  });
+
+  // Each of the two below has an active user behind it, so only the registry's own entry can refuse it.
+  it('is refused, writing nothing, where the registry entry of the one configured is not a person\'s', async () => {
+    const agent = 'prn-a-000000000000';
+    const tx = new Transaction();
+    t.store.principals.register(tx, principalRow(agent, 'agent', 'active', 'client', personId, new Date()));
+    await t.store.commit(tx);
+    await refused(agent, /is not an active person of this realm/);
+  });
+
+  it.each(['suspended', 'retired'] as const)('is refused, writing nothing, where the person\'s registry entry is %s and their user is not', async (status) => {
+    const tx = new Transaction();
+    t.store.principals.setStatus(tx, person, status, new Date());
+    await t.store.commit(tx);
+    expect((await t.store.users.get(personId))!.status).toBe('active');
+    await refused(person, /is not an active person of this realm/);
+  });
+
+  it('records the pipeline\'s registration before any other event of the run', async () => {
+    const before = (await t.store.outbox.list()).length;
+    const withPeople = parseSeedConfig({
+      applications: [application({ roles: ['member'] })],
+      users: [{ email: 'ann@example.test', password: 'ann-password-123', assignments: [{ application: 'app1', roles: ['member'] }] }]
+    }, {});
+    const { operatorPrincipalId: pipeline } = await run(withPeople);
+    const events = await since(before);
+    expect(events.length).toBeGreaterThan(1);
+    expect(events[0]).toMatchObject({ type: 'PrincipalRegistered', subject_id: pipeline });
+    expect(events.filter((e) => e.subject_id === pipeline)).toHaveLength(1);
+  });
+
+  it('registers the pipeline on its first run, where that run has nothing else to record', async () => {
+    const before = (await t.store.outbox.list()).length;
+    // No client, so no later transaction of the run registers it either.
+    const bare = parseSeedConfig({ applications: [{ id: 'app1', name: 'app1', audience: 'app1-ws' }], users: [] }, {});
+    const { operatorPrincipalId: pipeline } = await run(bare);
+    expect((await since(before)).map((e) => [e.type, e.subject_id])).toEqual([['PrincipalRegistered', pipeline]]);
   });
 
   it('is judged the same with its writes held back, before the pipeline is registered, and writes nothing', async () => {

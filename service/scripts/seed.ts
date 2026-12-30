@@ -270,7 +270,7 @@ export async function runSeed({ config, store, operatorEmail, pipeline, record, 
     }
     eventsEmitted += (await recorder.emit(tx, [...registration, ...acts])).length;
   };
-  // Like the operator, the pipeline is on the record before anything else is written.
+  // Like the operator, the pipeline is on the record before any other event.
   if (pipeline) await withRecordTransaction(store, (tx) => emit(tx, []));
 
   for (const app of config.applications) {
