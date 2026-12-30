@@ -37,6 +37,12 @@ export interface UserDocument {
   name?: string;
   passwordHash?: string;    // optional — absent for federated-only users
   identities: FederatedIdentity[]; // linked upstream IdP identities (RQ-0011)
+  /**
+   * A Google address an operator named on this account (maestro ADR-0101 §7, US-0575), lowercased: the first
+   * sign-in with it, verified by Google, joins that Google identity to this account, and the name is then
+   * gone. For a person whose account has another address than their Google one.
+   */
+  namedGoogleEmail?: string;
   emailVerified: boolean;   // whether the email is vouched (by a provider or, later, a verify channel)
   status: 'active' | 'locked' | 'disabled';
   failedAttempts: number;

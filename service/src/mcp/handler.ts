@@ -65,7 +65,7 @@ export const TOOLS: ToolDef[] = [
     name: 'create_application',
     description: 'Register a product as an application (ADR-0020): its audience, role catalogue, and protected-resource registry. Structure only — add its credentials with create_client.',
     areaScope: ADMIN_SCOPES.clients,
-    inputSchema: obj({ id: str, name: str, audience: str, roles: roleCatalogue, resources: strArr }, ['name']),
+    inputSchema: obj({ id: str, name: str, audience: str, roles: roleCatalogue, resources: strArr, accountSubject: { type: 'boolean' } }, ['name']),
     handler: (a) => adminService.createApplication(a)
   },
   {
@@ -114,6 +114,22 @@ export const TOOLS: ToolDef[] = [
     inputSchema: obj({ email: str, clientId: str }, ['email']),
     ownsAudit: true,
     handler: async (a, p) => adminService.revokeSessions(a, await actOf(p), { clientId: p.clientId, subject: p.subject, method: 'MCP', path: 'revoke_sessions' })
+  },
+  {
+    name: 'name_google_email',
+    description: "Name a Google address on a person's account (their `email`), for a person whose account has another address than their Google one: the first sign-in with it, verified by Google, joins that account instead of making a second one. Whoever holds that Google address signs in as this person, so name only an address they confirmed. Refused for an address that is an account's own, linked to another person or named on another account.",
+    areaScope: ADMIN_SCOPES.users,
+    inputSchema: obj({ email: str, googleEmail: str }, ['email', 'googleEmail']),
+    ownsAudit: true,
+    handler: (a, p) => adminService.nameGoogleEmail(a, { clientId: p.clientId, subject: p.subject, prn: p.prn, method: 'MCP', path: 'name_google_email' })
+  },
+  {
+    name: 'take_back_google_email',
+    description: "Take back the Google address named on a person's account before it was used. A Google identity that already joined the account is not unlinked by this.",
+    areaScope: ADMIN_SCOPES.users,
+    inputSchema: obj({ email: str }, ['email']),
+    ownsAudit: true,
+    handler: (a, p) => adminService.takeBackGoogleEmail(a, { clientId: p.clientId, subject: p.subject, prn: p.prn, method: 'MCP', path: 'take_back_google_email' })
   },
   {
     name: 'unlock_user',

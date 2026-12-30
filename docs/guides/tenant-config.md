@@ -2,7 +2,7 @@
 title: Deployment Configuration Guide
 summary: How to configure a deployment of identity-service — the realm-wide env settings, applications (with their role catalogues and default audience), OAuth-client credentials under them, local users, per-user application assignments, Google SSO, registration/invites, and the nested seed config.
 status: current
-last_updated: 2026-07-09
+last_updated: 2026-12-30
 owners: [architect]
 related:
   - docs/reference/api.md
@@ -325,6 +325,29 @@ identity is linked onto it **only when Google reports the email verified**; an u
 is **denied**, never merged (account-takeover guard). Operators can link/unlink identities manually via
 `POST /admin/v1/users/link-identity` / `unlink-identity`. The issued token is unchanged by any of this —
 `sub` stays the Google subject. See [ADR-0012](../design/decisions/0012-federated-identity-and-account-linking.md).
+
+### One subject for Google and a password (maestro ADR-0101 §7)
+
+A product that keeps its records under the token's `sub` loses sight of a person who had a password and starts
+using Google, since `sub` is then Google's. An application may ask for the **account id** instead, for every
+client and every sign-in:
+
+```yaml
+applications:
+  - id: demo
+    name: Demo
+    audience: demo-workspace
+    accountSubject: true        # `sub` is the account id, for Google and a password alike
+```
+
+or `PUT /admin/v1/applications/{id}/account-subject` with `{ "accountSubject": true }`. A seed file that does
+not mention it leaves it as it is; `accountSubject: false` turns it off. **Turning it on changes the `sub` of
+people who already sign in with Google to that application**, from their next token or refresh: move the
+product's records first. Without it, nothing changes.
+
+A person whose account has another address than their Google one is not recognised by email. Name their Google
+address on the account **before** their first Google sign-in (`POST /admin/v1/users/name-google-email` or the
+MCP tool `name_google_email`; [API](../reference/api.md#the-subject)); otherwise they keep to their password.
 
 ## Local username/password login (RQ-0002)
 

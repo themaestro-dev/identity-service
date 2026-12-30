@@ -90,6 +90,12 @@ Terms where identity-service's business language and code diverge, or that a con
   `local` is identity-service's own email/password store (RQ-0002), toggled deployment-wide by
   `AUTH_LOCAL_IDP_ENABLED`. Both issue the same user token.
 
+- **Account-id subject** — an application's setting (`accountSubject`, maestro ADR-0101 §7): its user tokens carry
+  the account id as `sub` whichever way the person signed in. Without it, a Google sign-in's `sub` is Google's.
+
+- **Named Google address** — a Google address an operator put on an account (`namedGoogleEmail`): the first
+  verified sign-in with it joins that account, and the name is then spent.
+
 - **Local user** — an email/password account in the `users` collection (RQ-0002). Globally-unique
   email (one record per person for the whole deployment), salted-scrypt password hash, a stable
   server-minted `sub`, and brute-force lockout counters. The user record carries **no** `roles` field

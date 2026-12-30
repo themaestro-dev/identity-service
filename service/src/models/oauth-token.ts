@@ -29,4 +29,10 @@ export interface OAuthTokenDocument {
    * of an unbound client, and on every token issued before this was kept.
    */
   resourceBound?: boolean;
+  /**
+   * A refresh token only: the Google subject the chain was signed in with, where the token's `sub` is not
+   * that subject (an application with `accountSubject`). A refresh is refused once the account no longer
+   * holds that identity, as it is for a chain whose `sub` is the identity itself.
+   */
+  identity?: string;
 }

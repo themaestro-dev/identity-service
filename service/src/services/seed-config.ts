@@ -40,6 +40,9 @@ export interface SeedApplication {
   /** Protected resources this application owns — the RFC 8707 `resource` values its credentials may
    *  bind a token to (ADR-0009 Phase 2), e.g. its MCP endpoint URL. */
   resources?: string[];
+  /** Tokens carry the person's account id as `sub`, however they signed in (maestro ADR-0101 §7). Left
+   *  out, a run does not change what the application has. */
+  accountSubject?: boolean;
   credentials?: SeedCredential[];
 }
 
@@ -203,7 +206,13 @@ export function parseSeedConfig(raw: unknown, env: Record<string, string | undef
     const credentials: SeedCredential[] = Array.isArray(a.credentials)
       ? a.credentials.map((c, ci) => parseCredential(c, `${aw}.credentials[${ci}]`, audience, env))
       : [];
-    return { id: a.id, name: a.name, audience, roles, resources, credentials };
+    if (a.accountSubject !== undefined && typeof a.accountSubject !== 'boolean') {
+      throw new SeedConfigError(`${aw} (${a.id}) accountSubject must be true or false`);
+    }
+    return {
+      id: a.id, name: a.name, audience, roles, resources, credentials,
+      ...(a.accountSubject !== undefined ? { accountSubject: a.accountSubject as boolean } : {})
+    };
   }) : [];
 
   // Applications (and their catalogues) must be defined before an assignment can reference them.

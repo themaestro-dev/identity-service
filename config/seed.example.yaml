@@ -17,6 +17,7 @@ applications:
   - id: demo
     name: Demo
     audience: demo-workspace             # inherited by the app's credentials as the token `aud`
+    # accountSubject: true               # `sub` is the person's account id, for Google and a password alike
     roles:                               # the app's role catalogue → assignable per user → token `roles`
       - { key: member, name: Member }
       - { key: admin, name: Admin }

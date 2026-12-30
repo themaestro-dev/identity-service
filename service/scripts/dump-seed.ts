@@ -31,7 +31,7 @@ function parseFlags(): Flags {
 
 /** Minimal shapes the builder needs from the documents (kept loose so tests need no table). */
 export interface DumpAppRole { key: string; name?: string; description?: string }
-export interface DumpApplication { _id: string; name?: string; audience?: string; roles?: DumpAppRole[]; resources?: string[]; look?: unknown }
+export interface DumpApplication { _id: string; name?: string; audience?: string; roles?: DumpAppRole[]; resources?: string[]; look?: unknown; accountSubject?: boolean }
 export interface DumpCredential { _id: string; applicationId?: string; name?: string; grantTypes?: string[]; audience?: string; redirectUris?: string[]; scopes?: string[]; resources?: string[]; isConfidential?: boolean; subject?: string; claims?: Record<string, unknown> }
 export interface DumpUser { _id: string; email: string; status?: string }
 export interface DumpAssignment { userId: string; applicationId: string; roles?: string[] }
@@ -86,6 +86,8 @@ export function buildSeed(
     // The protected-resource registry is replaced wholesale on every seed run, so a dump that omitted it
     // would empty the live registry the moment the dumped file was re-applied.
     resources: app.resources,
+    // Kept, so that a realm rebuilt from this file gives the same people the same `sub`.
+    accountSubject: app.accountSubject ? true : undefined,
     credentials: (credsByApp.get(app._id) ?? []).map((c) => {
       if (c.isConfidential) {
         warnings.push(`credential '${c._id}' (app ${app._id}) is confidential but dumped without a secret — add secret: \${ENV} before a fresh-db rebuild`);

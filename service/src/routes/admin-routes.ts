@@ -137,6 +137,15 @@ router.put('/applications/:id/resources', requireAdmin(ADMIN_SCOPES.clients), as
   } catch (e) { handleError(res, e); }
 });
 
+// Whether its tokens carry the person's account id as `sub` (maestro ADR-0101 §7). Read with the application.
+router.put('/applications/:id/account-subject', requireAdmin(ADMIN_SCOPES.clients), async (req, res) => {
+  try {
+    const accountSubject = await adminService.setApplicationAccountSubject(req.params.id, req.body?.accountSubject);
+    audit(req, res, 'application.setAccountSubject', { type: 'application', id: req.params.id }, { accountSubject });
+    res.json({ accountSubject });
+  } catch (e) { handleError(res, e); }
+});
+
 // The application's look (maestro ADR-0088 §3, US-0415): how the sign-in and set-password pages look for
 // its clients. Read with the other registration reads; written and previewed by the operator alone.
 const lookLimiter = createRateLimiter({
@@ -312,6 +321,25 @@ router.post('/users/unlink-identity', requireAdmin(ADMIN_SCOPES.users), async (r
     const result = await adminService.unlinkUserIdentity(email, { provider, subject });
     audit(req, res, 'user.unlinkIdentity', { type: 'user', id: email }, { provider, subject });
     res.json(result);
+  } catch (e) { handleError(res, e); }
+});
+
+// A Google address named on an account (maestro ADR-0101 §7), and taken back. Each writes its own audit
+// entry in its transaction.
+const namingCaller = (req: Request) => ({
+  clientId: req.admin?.clientId, subject: req.admin?.subject, prn: req.admin?.prn, method: req.method, path: req.originalUrl
+});
+
+router.post('/users/name-google-email', requireAdmin(ADMIN_SCOPES.users), async (req, res) => {
+  try {
+    const { email, googleEmail } = req.body ?? {};
+    res.json(await adminService.nameGoogleEmail({ email, googleEmail }, namingCaller(req)));
+  } catch (e) { handleError(res, e); }
+});
+
+router.post('/users/take-back-google-email', requireAdmin(ADMIN_SCOPES.users), async (req, res) => {
+  try {
+    res.json(await adminService.takeBackGoogleEmail({ email: req.body?.email }, namingCaller(req)));
   } catch (e) { handleError(res, e); }
 });
 

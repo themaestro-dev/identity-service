@@ -430,8 +430,10 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
       // failure; `provisionFederatedUser` re-enforces this at exchange as the authoritative gate.
       const registration = CONFIG.auth.registrationMode;
       if (registration !== 'open') {
+        const email = identity.email.trim().toLowerCase();
         const existing = (await store.users.getByIdentity('google', identity.sub))
-          ?? (await store.users.getByEmail(identity.email.trim().toLowerCase()));
+          ?? (await store.users.getByEmail(email))
+          ?? (await store.users.getByNamedGoogleEmail(email));
         if (!existing) {
           throw new AccessDeniedError('Sign-up is not open');
         }
@@ -517,14 +519,18 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
       throw new AccessDeniedError('User is not assigned to this application');
     }
 
+    // The email + stable `sub` the IdP asserted (RQ-0001; the user record is a resolution layer behind the
+    // token, ADR-0012) — except where the application asks for the account id as subject (maestro ADR-0101
+    // §7), so that a person is one subject whichever way they signed in. The `prn` claim (ADR-0022) is
+    // additive: the person's maestro principal id, whichever IdP asserted the `sub`.
+    const sub = application.accountSubject ? user._id : record.sub;
+
     return issueUserTokens({
       client,
       audience: resolveUserAudience(client, application, record.resource),
-      // Token claims are unchanged from RQ-0001: the email + stable `sub` the IdP asserted. The user
-      // record is a resolution layer behind the token, never a change to it (ADR-0012). The `prn` claim
-      // (ADR-0022) is additive: the person's maestro principal id, whichever IdP asserted the `sub`.
       email: record.email,
-      sub: record.sub,
+      sub,
+      identity: record.idp === 'google' && sub !== record.sub ? record.sub : undefined,
       prn: await principalClaimFor(user),
       name: user.name,
       scope: record.scope ?? [],
@@ -675,20 +681,29 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
     }
 
     const email = (session.context as { email?: string } | null)?.email ?? undefined;
-    const sub = tokenDoc.subject;
-    if (!sub) {
+    const subject = tokenDoc.subject;
+    if (!subject) {
       throw new InvalidGrantError('Refresh token has no subject');
     }
 
     // A refresh must honour a user disabled/locked since login (RQ-0011 US-3) and re-check the
     // application assignment (ADR-0019) — a suspended/revoked assignment kills further tokens, and the
     // current app-scoped roles are re-read from it.
-    const user = await store.users.getBySubject(sub);
+    const user = await store.users.getBySubject(subject);
     if (!user) {
       throw new InvalidGrantError('User no longer exists');
     }
     assertUserActive(user);
+    // A chain signed in with a Google identity ends when the account no longer holds it. Where `sub` is
+    // that identity the lookup above says so; where it is the account id, the chain's own note does.
+    if (tokenDoc.identity && !(user.identities ?? []).some((i) => i.provider === 'google' && i.subject === tokenDoc.identity)) {
+      throw new InvalidGrantError('The identity this sign-in was made with is no longer linked');
+    }
     const application = await requireApplication(store, client);
+    // An application that asks for the account id gets it at every refresh, on a chain that began with
+    // Google's subject before it asked, too.
+    const sub = application.accountSubject ? user._id : subject;
+    const identity = tokenDoc.identity ?? (sub !== subject ? subject : undefined);
     const assignment = await store.assignments.getActive(user._id, application._id);
     if (!assignment) {
       throw new InvalidGrantError('Access to this application was revoked');
@@ -713,7 +728,8 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
       scope: tokenDoc.scope ?? [],
       roles: assignment.roles ?? [],
       session,
-      resource: tokenDoc.resource
+      resource: tokenDoc.resource,
+      identity
     });
   }
 
@@ -752,11 +768,13 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
   /**
    * Just-in-time provision the user behind a federated login (RQ-0011 US-2/US-4). Resolution order:
    *   1. the identity `(provider, subject)` is already linked → returning user (refresh email + login).
-   *   2. a user with the same email exists → link this identity onto it, but ONLY if the provider
+   *   2. an operator named this address on an account → join the identity to it, on a verified email only,
+   *      and never make a second account (maestro ADR-0101 §7).
+   *   3. a user with the same email exists → link this identity onto it, but ONLY if the provider
    *      vouched the email (`email_verified`); an unverified collision is denied, never merged (US-4).
-   *   3. otherwise → create a new federated-only user (no password) — unless the deployment's
+   *   4. otherwise → create a new federated-only user (no password) — unless the deployment's
    *      registration policy is `invite`/`closed`, which gates JIT creation too (RQ-0013): an
-   *      invitee registers locally with their code first, then Google links via rule 2.
+   *      invitee registers locally with their code first, then Google links via rule 3.
    * Enforces `status`/lockout on an existing account before issuing (US-3). Idempotent under the
    * concurrent-first-login race via the unique identity index.
    */
@@ -778,7 +796,30 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
       return { ...linked, identities, lastLoginAt: now };
     }
 
-    // 2) An account with this email exists — link only on a verified email (account-takeover guard).
+    // 2) An operator named this address on an account — join it there, on a verified email only.
+    const named = await store.users.getByNamedGoogleEmail(emailNorm);
+    if (named) {
+      if (!args.emailVerified) {
+        throw new AccessDeniedError('Cannot link an unverified email to an existing account');
+      }
+      assertUserActive(named);
+      const identity = { provider, subject, email: emailNorm, emailVerified: true, linkedAt: now };
+      try {
+        await store.users.joinNamedGoogleEmail(named, identity, now);
+      } catch (err) {
+        if (!(err instanceof ConditionFailed)) throw err;
+        // Another request joined it a moment ago, or the operator took the name back.
+        const raced = await store.users.getByIdentity(provider, subject);
+        if (!raced) throw new AccessDeniedError('The account this address was named on changed; sign in again');
+        assertUserActive(raced);
+        return raced;
+      }
+      deps.logger?.info?.({ userId: named._id }, 'google identity joined the account its address was named on');
+      const { namedGoogleEmail: _spent, ...joined } = named;
+      return { ...joined, identities: [...(named.identities ?? []), identity], lastLoginAt: now };
+    }
+
+    // 3) An account with this email exists — link only on a verified email (account-takeover guard).
     const byEmail = await store.users.getByEmail(emailNorm);
     if (byEmail) {
       if (!args.emailVerified) {
@@ -790,7 +831,7 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
       return { ...byEmail, identities: [...(byEmail.identities ?? []), identity], lastLoginAt: now };
     }
 
-    // 3) First sighting of this person — create a federated-only user. On an invite-only/closed
+    // 4) First sighting of this person — create a federated-only user. On an invite-only/closed
     //    deployment this is exactly the walk-around ADR-0013 closes: deny instead of provisioning.
     if ((args.registration ?? 'open') !== 'open') {
       throw new AccessDeniedError('Sign-up is not open');
@@ -858,6 +899,8 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
       session?: { _id: string; expiresAt: Date };
       /** The resource the audience came from, persisted so a later refresh re-mints the same `aud`. */
       resource?: string;
+      /** The Google subject the chain was signed in with, where `sub` is not it: persisted for the refresh. */
+      identity?: string;
     }
   ): Promise<UserTokenResponse> {
     if (!args.audience) {
@@ -933,6 +976,7 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
       resource: args.resource,
       // Kept with the chain, so a refresh knows its resource came from the client's own list.
       resourceBound: isResourceBound(args.client) || undefined,
+      identity: args.identity,
       hashedToken: sha256Hex(refreshTokenValue)
     });
 

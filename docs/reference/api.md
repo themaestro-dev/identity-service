@@ -2,7 +2,7 @@
 title: identity-service API
 summary: The identity-service endpoint contract — OAuth 2.0 token issuance, legacy sessions, JWKS, and the authenticated /admin/v1 management plane.
 status: current
-last_updated: 2026-12-28
+last_updated: 2026-12-30
 owners: [architect]
 related:
   - docs/design/architecture.md
@@ -116,6 +116,21 @@ identity is linked to it; a subsequent login with a verified email that matches 
 links onto that account rather than creating a duplicate (RQ-0011). This is issuer-internal — the token
 claims above are **unchanged**. Because provisioning yields a real user, a `disabled`/`locked` status
 and the user's app assignment now apply to Google logins exactly as to password logins.
+
+<a id="the-subject"></a>**The subject.** By default `sub` is what the sign-in asserted: Google's subject for a
+Google sign-in, the account id for a password, so a person with both has two subjects (ADR-0012). An
+application with **`accountSubject`** set (seed, or `PUT /admin/v1/applications/{id}/account-subject`) gets the
+**account id** as `sub` in every user token of every one of its clients, whichever way the person signed in,
+and at every refresh, a refresh of a chain that began before the setting included (maestro ADR-0101 §7).
+`email` stays what the sign-in asserted. A Google chain still ends when the account no longer holds that
+identity: the refresh is `invalid_grant`.
+
+**A Google address named on an account.** A person whose account has another address than their Google one
+cannot be recognised by email. An operator may name the Google address on the account beforehand
+(`POST /users/name-google-email`, or the MCP tool `name_google_email`): the first sign-in with it that Google
+has verified joins that identity to the account, under every registration mode, and no second account is made;
+an address Google has not verified is `access_denied`. The name is then gone, and the identity is linked.
+While an address is named, no account can be created with it (`409 email_taken`).
 
 **Entitlement gate (ADR-0019 / ADR-0020).** Every user grant is gated: after the user authenticates, the
 gate resolves the credential → its **application** and requires an **active
@@ -798,12 +813,13 @@ and the [admin console](../../console/README.md) all sit on the same service lay
 |---|---|---|
 | `GET /applications` | `admin:clients` | List applications (each with its `name`, default `audience`, and role catalogue — ADR-0020). |
 | `GET /applications/{id}` | `admin:clients` | Read one application. |
-| `POST /applications` | `admin:clients` | Create an application (ADR-0020): body `{ id?, name, audience?, roles?, resources? }` — `roles: AppRole[]` is the app's **role catalogue** (`AppRole = { key, name?, description? }`, ADR-0019); `audience` is the default token `aud`; `resources: string[]` is the **protected-resource registry** (ADR-0009 Phase 2). |
+| `POST /applications` | `admin:clients` | Create an application (ADR-0020): body `{ id?, name, audience?, roles?, resources?, accountSubject? }` — `roles: AppRole[]` is the app's **role catalogue** (`AppRole = { key, name?, description? }`, ADR-0019); `audience` is the default token `aud`; `resources: string[]` is the **protected-resource registry** (ADR-0009 Phase 2). |
 | `DELETE /applications/{id}` | `admin:clients` | Delete an application. |
 | `GET /applications/{id}/roles` | `admin:clients` | Read the application's role catalogue (`AppRole[]`, ADR-0019). |
 | `PUT /applications/{id}/roles` | `admin:clients` | Replace the application's role catalogue (`{ roles: AppRole[] }`, ADR-0019). A role a member holds cannot be dropped: `409 role_held` ([what the plane refuses](#what-the-plane-refuses)). |
 | `GET /applications/{id}/resources` | `admin:clients` | Read the application's protected-resource registry (`string[]`, ADR-0009 Phase 2). |
 | `PUT /applications/{id}/resources` | `admin:clients` | Replace it (`{ resources: string[] }`). Each entry must be an absolute, fragment-free URI — a `resource` indicator is exact-string-matched, so anything else could never match what a client sends and is refused `400 invalid_input`. |
+| `PUT /applications/{id}/account-subject` | `admin:clients` | Set whether its tokens carry the person's account id as [the subject](#the-subject): `{ accountSubject: true \| false }`; `GET /applications/{id}` shows it. Changing it changes what a Google sign-in is called from the next token on. |
 | `GET /applications/{id}/members` | `admin:clients` | List the users assigned to this application and their app-scoped roles (ADR-0019). |
 | `GET /applications/{id}/credentials` | `admin:clients` | List the OAuth-client **credentials** under this application (ADR-0020). |
 | `GET /applications/{id}/look` | `admin:clients` | Read the application's look on the sign-in pages: [an application's look](#an-applications-look). |
@@ -820,6 +836,8 @@ and the [admin console](../../console/README.md) all sit on the same service lay
 | `POST /users/delete` | `admin:users` | Delete a user and their assignments (`{ email }`). Deleting oneself is `409 own_user`, the last operator `409 last_operator` ([what the plane refuses](#what-the-plane-refuses)). |
 | `POST /users/sessions/revoke` | `admin:users` | End a person's sign-ins: `{ email, clientId? }` — every session of the person on that client, or on all of theirs when `clientId` is omitted. The MCP tool `revoke_sessions` is the same act. See [Ending a person's sessions](#ending-a-persons-sessions). |
 | `POST /users/unlock` | `admin:users` | Clear brute-force lockout counters. |
+| `POST /users/name-google-email` | `admin:users` | Name a Google address on an account (`{ email, googleEmail }`), one at a time: [the subject](#the-subject). Refused `409` with the reason when it is an account's own address (`email_taken`), linked to a person (`identity_linked`), named on another account (`google_email_named`), or the account already has another named (`google_email_already_named`). Audited `user.googleEmail.name` with who did it. **Whoever holds that Google address signs in as this person.** |
+| `POST /users/take-back-google-email` | `admin:users` | Take a named address back before it is used (`{ email }`); `404 google_email_not_named` if none. Audited `user.googleEmail.takeBack`. An identity that already joined is unlinked with `/users/unlink-identity`, not this. |
 | `POST /users/link-identity` | `admin:users` | Link a federated identity onto a user (`{ email, provider:"google", subject, identityEmail?, emailVerified? }`); `409 identity_linked` if already owned (RQ-0011). |
 | `POST /users/unlink-identity` | `admin:users` | Remove a linked federated identity (`{ email, provider:"google", subject }`) (RQ-0011). |
 | `POST /assignments` | `admin:users` | Assign a user to an application (ADR-0019 / ADR-0020): `{ email, applicationId, roles? }` — creates the `active` assignment (unique per `{user, application}`); `roles` must be a subset of the application's catalogue. |

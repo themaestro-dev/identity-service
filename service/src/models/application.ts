@@ -40,6 +40,12 @@ export interface ApplicationDocument {
    * Absent: the realm's look.
    */
   look?: ApplicationLook;
+  /**
+   * A token of this application carries the person's account id as `sub`, however they signed in (maestro
+   * ADR-0101 §7, US-0575): a password, Google, and every refresh of either. Absent or false: `sub` is the
+   * account id for a password and Google's subject for a Google sign-in (ADR-0012).
+   */
+  accountSubject?: boolean;
   createdAt?: Date;
   updatedAt?: Date;
 }
