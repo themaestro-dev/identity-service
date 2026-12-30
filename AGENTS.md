@@ -2,6 +2,11 @@
 
 What an agent (or a human) must know to change this repo safely. Read `CODEBASE.md` first.
 
+identity-service is **API-only** and run **once per tenant**. The realm's operator works in the tenant's
+maestro console (the Identity pages), and a product registers by the tenant's seed. A screen for an operator
+is built in maestro's console, never here
+([ADR-0026](docs/design/decisions/0026-api-only-no-console-no-ui-package.md)).
+
 ## How to run things
 
 ```bash

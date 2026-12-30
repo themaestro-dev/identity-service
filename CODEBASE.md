@@ -7,8 +7,11 @@ documentation standard. It is a standalone TypeScript service plus a lightweight
 **authentication** (who you are) only — consuming products keep their own **authorization** (what
 you may do).
 
-It is a standalone TypeScript service, a headless SDK, and an optional React UI package
-(`@themaestro-dev/identity-service-react`) with a drop-in `<Login/>`.
+It is **API-only** and **run once per tenant**: each tenant's instance is its own realm. The repository is the
+service (the issuer with its sign-in and set-password pages, a person's own routes, the admin API and MCP
+server) and a headless SDK. The realm's operator works in the tenant's maestro console (the Identity pages),
+and a product registers by the tenant's seed
+([ADR-0026](docs/design/decisions/0026-api-only-no-console-no-ui-package.md), maestro ADR-0088).
 
 It issues two kinds of JWT, both RS256-signed and verifiable via a published JWKS:
 
@@ -50,9 +53,7 @@ identity-service is **maestro's principal registry**: it emits `PrincipalRegiste
 | `service/src/utils/` | Key store (RSA generate/rotate + JWKS), hashing, CORS, logging. |
 | `service/tests/` | Vitest suites against DynamoDB Local: `helpers/store.ts` makes a table per file, `helpers/fixtures.ts` puts rows; the IdP and the signing key are stubbed. |
 | `sdk/` | Headless TypeScript client: `requestClientCredentialsToken` + the Google login helpers (`beginGoogleLogin` / `completeGoogleLogin` / `refreshUserToken` / `revokeUserToken`) + `registerWithPassword` / `loginWithPassword`. No UI; safe server-side. |
-| `react/` | **Optional** React UI package `@themaestro-dev/identity-service-react` — a drop-in `<Login/>` (password) for consumer apps (RQ-0003 / ADR-0002). Separate package so server-side consumers never pull in React. |
-| `console/` | **Operator** admin console (Next.js, `@fps4/identity-service-console` — ADR-0007). Thin server-side client over `/admin/v1`: dashboards + application/credential/user management (top level is Applications — ADR-0020). Distinct from the consumer `<Login/>` widget. |
-| `docker/` | Compose base + dev/prod overlays (the development loop: DynamoDB Local, the table made from the schema in code, the service, the console). Deployment is `terraform/`, applied by a tenant's pipeline — nothing here deploys (see `docs/guides/deployment.md`). |
+| `docker/` | Compose base + dev/prod overlays (the development loop: DynamoDB Local, the table made from the schema in code, the service). Deployment is `terraform/`, applied by a tenant's pipeline — nothing here deploys (see `docs/guides/deployment.md`). |
 | `docs/` | Two-plane docs: `design/` (architecture + ADRs), `reference/` (API), `guides/` (deployment config, deployment), `product/` (RQ specs). Index: `docs/README.md`. |
 
 ## Entry points

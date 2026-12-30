@@ -2,7 +2,7 @@
 title: "0015: React <Register/> as a drop-in parallel to <Login/> — invite-aware, framework-free, Login untouched"
 summary: "RQ-0015 adds a signup surface to @fps4/identity-service-react. Decisions: ship a drop-in <Register/> that mirrors <Login/>'s prop shape, styling contract (classNames/unstyled), and framework-free-network design, rather than folding signup into <Login/> or leaving it to the SDK hand-roll; back it with a standalone requestRegistration mirroring requestPasswordToken (fetch-only, no SDK dependency); handle invites (RQ-0013) with one `invite` prop that renders/requires/prefills the code field and auto-reveals it on an invite_required response, mapping the server's deliberately-generic invite errors to short non-probing copy; keep register and login as separate steps (onSuccess returns the created user, it does not log in), matching the SDK split; and leave the published <Login/> byte-for-byte unchanged so it carries zero regression risk. Page/card chrome stays host-owned, as it already is for <Login/>."
 status: accepted
-last_updated: 2026-07-03
+last_updated: 2026-12-30
 date: 2026-07-03
 related:
   - ./0002-optional-react-ui-package.md
@@ -11,6 +11,9 @@ related:
   - ../../product/RQ-0003-react-login-component.md
   - ../../product/RQ-0013-invite-only-registration.md
 ---
+
+> **Superseded (2026-12-30) by [ADR-0026](0026-api-only-no-console-no-ui-package.md):** the React package and
+> its `react/` tree are removed, so nothing is left for this decision to govern.
 
 ## Context
 

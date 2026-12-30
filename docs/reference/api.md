@@ -754,21 +754,21 @@ configuration](../guides/tenant-config.md#the-sign-in-page-on-a-domain-of-its-ow
 
 The authenticated, audited surface for day-2 operations: applications, credentials (OAuth clients), users,
 signing keys, and statistics. Mounted at `/admin/v1` (override with `ADMIN_API_BASE_PATH`; disable the whole surface with
-`ADMIN_API_ENABLED=false`). The HTTP API, the [MCP server](../design/architecture.md#management-plane-adr-0007),
-and the [admin console](../../console/README.md) all sit on the same service layer, auth, and audit path.
+`ADMIN_API_ENABLED=false`). The HTTP API and the [MCP server](../design/architecture.md#management-plane-adr-0007) sit on the same service layer, auth, and audit path.
 
 ### Authentication & scopes
 
 - Every request must carry `Authorization: Bearer <token>`, an access token minted by this service
   (verified against its own JWKS). The plane accepts **two principal kinds** (ADR-0010):
   - a **machine principal** — a **`client_credentials`** token (`cid`) for a client whose token carries an
-    admin scope (agents/MCP + the console's break-glass token); or
+    admin scope (agents/MCP + break-glass); or
   - an **operator principal** — a **user identity token** (`sub`, no `cid`) whose `roles` claim contains a
     configured operator role (`ADMIN_OPERATOR_ROLES`, default `platform_admin`), mapped to the `admin`
     superscope. Under [ADR-0019](../design/decisions/0019-application-assignments-and-app-roles.md) that
-    claim is app-scoped: `platform_admin` is a role in the **`identity-console`** application's catalogue,
-    and the operator holds an `identity-console` assignment granting it (folding ADR-0010). This is how the
-    admin console attributes each action to a **human** (the audit `principalSubject` is the operator's `sub`).
+    claim is app-scoped: `platform_admin` is a role in the catalogue of the **application** whose console the
+    operator signs in to (in a tenant, `maestro`), and the operator holds an assignment to it granting that role
+    (folding ADR-0010). This is how each action taken on the maestro console's Identity pages is attributed to a
+    **human** (the audit `principalSubject` is the operator's `sub`).
     Where **`ADMIN_OPERATOR_CLIENTS`** names client ids (comma-separated), the token's `azp` must also be one of
     them: an operator role in a token issued to any other client, or in one naming none, is `403 forbidden`
     with an `error_description` naming the setting. The refusal is one audit-log entry (`action`
@@ -925,7 +925,7 @@ administrator ends a sign-in whose refresh token they do not hold — a connecto
 - A sign-in not yet completed (an authorization code issued and not exchanged) has no session and is not
   reached; it makes a new one when it is exchanged.
 
-`GET /stats` returns rollups for the console dashboards:
+`GET /stats` returns rollups for an overview of the realm:
 
 ```json
 {

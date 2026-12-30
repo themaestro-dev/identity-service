@@ -2,7 +2,7 @@
 title: "0014: Console interaction model — list -> search -> detail-drawer, tenant-scoped over existing reads"
 summary: "RQ-0014 replaces the console's form-first /users page with a data-first directory. Decisions: adopt the list -> search -> detail-drawer interaction model (the operator selects a record, then acts on it) as the console's default for entity management, starting with users; keep the users read TENANT-SCOPED over the existing GET /admin/v1/tenants/:id/users rather than adding a cross-tenant user index; route every mutation through the existing audited server actions unchanged, so the change is presentation-only (no /admin/v1, SDK, or MCP surface change); do search/filter client-side over the already-loaded list; and reuse the shared show-once dialog. Scoped to the console — the HTTP + MCP management planes and their per-actor audit are untouched."
 status: accepted
-last_updated: 2026-07-03
+last_updated: 2026-12-30
 date: 2026-07-03
 related:
   - ./0007-management-api-mcp-and-standalone-identity-service.md
@@ -13,6 +13,9 @@ related:
   - ../../product/RQ-0009-console-api-parity.md
   - ../../product/RQ-0010-console-ux-polish.md
 ---
+
+> **Superseded (2026-12-30) by [ADR-0026](0026-api-only-no-console-no-ui-package.md):** the console and its
+> `console/` tree are removed, so nothing is left for this decision to govern.
 
 ## Context
 
