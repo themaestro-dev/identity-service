@@ -5,6 +5,8 @@
 // unit-testable; the loader script (`scripts/seed.ts`) handles YAML reading and the table's upserts.
 
 import { LANGUAGES, type Language } from '../look/words.js';
+import type { SignupPolicy } from '../models/application.js';
+import { parseSignupPolicy, passScopeProblem } from './signup-rules.js';
 
 const GRANTS_NEEDING_AUDIENCE = new Set(['password', 'authorization_code']);
 
@@ -47,6 +49,8 @@ export interface SeedApplication {
   accountSubject?: boolean;
   /** The language of the sign-in page's own words (maestro ADR-0101 §8). Left out, a run does not change it. */
   language?: Language;
+  /** The sign-up policy's first values (maestro ADR-0101 §9): written only where the application has none. */
+  signupPolicy?: SignupPolicy;
   credentials?: SeedCredential[];
 }
 
@@ -169,6 +173,8 @@ function parseCredential(c: unknown, where: string, appAudience: string | undefi
     throw new SeedConfigError(`${where} (${c.id}) claims must be an object of additive token claims`);
   }
   const resources = parseCredentialResources(c.resources, `${where} (${c.id})`, cg);
+  const scopeProblem = passScopeProblem(Array.isArray(c.scopes) ? c.scopes : []);
+  if (scopeProblem) throw new SeedConfigError(`${where} (${c.id}): ${scopeProblem}`);
   return {
     id: c.id,
     name: typeof c.name === 'string' ? c.name : c.id,
@@ -216,8 +222,17 @@ export function parseSeedConfig(raw: unknown, env: Record<string, string | undef
     if (a.language !== undefined && !LANGUAGES.includes(a.language as Language)) {
       throw new SeedConfigError(`${aw} (${a.id}) language must be one of ${LANGUAGES.join(', ')}`);
     }
+    let signupPolicy: SignupPolicy | undefined;
+    if (a.signupPolicy !== undefined) {
+      try {
+        signupPolicy = parseSignupPolicy(a.signupPolicy);
+      } catch (err) {
+        throw new SeedConfigError(`${aw} (${a.id}) signupPolicy: ${(err as Error).message}`);
+      }
+    }
     return {
       id: a.id, name: a.name, audience, roles, resources, credentials,
+      ...(signupPolicy ? { signupPolicy } : {}),
       ...(a.accountSubject !== undefined ? { accountSubject: a.accountSubject as boolean } : {}),
       ...(a.language !== undefined ? { language: a.language as Language } : {})
     };

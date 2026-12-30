@@ -353,12 +353,18 @@ describe('tokens carry the principal', () => {
       expiresAt: new Date(Date.now() + 600_000), createdAt: now
     };
     await store.authorizations.create(authorization);
-    expect(await store.authorizations.authenticate(authorization, { code: 'code-1', email: 'erin@example.test', sub: 'google-sub-erin', emailVerified: true })).toBe(true);
-    // The person must already be assigned (an operator or an invite did that) or the gate refuses a token;
-    // JIT provisioning happens first, so the assignment is keyed on the user id it will get. Seed the
-    // assignment lookup by provisioning through the gate once it exists: assign after registration below.
+    // The person is made when they come back from Google, before the application asks for a token.
     const before = (await outbox()).length;
-    await expect(server().issueAuthorizationCodeToken({ code: 'code-1', codeVerifier: verifier, clientId: 'google-web', redirectUri: 'https://app.example.test/cb' })).rejects.toThrow(/Access denied/);
+    const googleIdp = {
+      buildAuthorizationUrl: () => 'https://accounts.google.test/auth',
+      exchangeCode: async () => ({ idToken: 'stub' }),
+      verifyIdToken: async () => ({ email: 'erin@example.test', sub: 'google-sub-erin', emailVerified: true })
+    };
+    const back = await createOAuthServer({ ...deps(), googleIdp }).handleGoogleCallback({ code: 'g', state: 'gs-1' });
+    expect((await outbox()).length).toBe(before + 1);
+    // The person must already be assigned (an operator or an invite did that) or the gate refuses a token.
+    const code1 = new URL(back.redirectTo).searchParams.get('code')!;
+    await expect(server().issueAuthorizationCodeToken({ code: code1, codeVerifier: verifier, clientId: 'google-web', redirectUri: 'https://app.example.test/cb' })).rejects.toThrow(/Access denied/);
     const erin = await userByEmail('erin@example.test');
     expect(erin.principalId).toMatch(/^prn-h-/);
     expect(await store.users.getByIdentity('google', 'google-sub-erin')).toMatchObject({ _id: erin._id });

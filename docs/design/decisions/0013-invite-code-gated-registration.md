@@ -21,6 +21,11 @@ related:
 > below are unchanged (the policy is now the deployment-wide `AUTH_REGISTRATION_MODE`, per ADR-0018).
 
 
+> **One exception since maestro ADR-0101 (2026-12):** an application with a **sign-up policy** takes a new
+> person in on their first Google sign-in, within its limits, whatever `AUTH_REGISTRATION_MODE` says, and a
+> federated account is now made when they come back from Google, not at the token exchange
+> ([sign-up by policy](../../reference/api.md#sign-up-by-policy)). Applications without one behave as below.
+
 ## Context
 
 RQ-0002 shipped open self-registration: any caller who can reach

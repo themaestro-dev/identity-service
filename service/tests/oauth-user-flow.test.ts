@@ -576,10 +576,13 @@ describe('OAuth server – invite-only deployments gate federated sign-up (RQ-00
     expect(linked.identities[0]).toMatchObject({ provider: 'google', subject: 'google-sub-123' });
   });
 
-  it('the token exchange re-enforces the gate even if the policy flips mid-flow (authoritative check)', async () => {
-    (CONFIG.auth as any).registrationMode = 'open';       // callback preflight passes...
+  it('the token exchange makes nobody: a person is made when they come back from Google or not at all (US-0577)', async () => {
+    (CONFIG.auth as any).registrationMode = 'open';
     const { authRecord } = await startAndCallback();
-    (CONFIG.auth as any).registrationMode = 'closed';     // ...but the deployment closes before the exchange
+    const made = (await store.users.getByIdentity('google', 'google-sub-123'))!;
+    const tx = new Transaction();
+    store.users.delete(tx, made);       // gone again before the application collects the token
+    await store.commit(tx);
     await expect(exchange(authRecord.code as string)).rejects.toBeInstanceOf(AccessDeniedError);
     expect(await store.users.count()).toBe(0);
     expect(await countTokens(store)).toBe(0);

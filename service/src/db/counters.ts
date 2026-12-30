@@ -5,7 +5,7 @@
  * reads by `withRecordTransaction`.
  */
 import { ws, type Key } from './keys.js';
-import { getItem, type Db } from './ops.js';
+import { getItem, updateRawItem, type Db } from './ops.js';
 import { RECORD_LABEL, type Transaction } from './transaction.js';
 
 const KIND = 'counter';
@@ -20,6 +20,13 @@ export function counters(db: Db) {
     async read(name: string): Promise<number> {
       const row = await getItem<{ value?: number }>(db, key(name));
       return row?.value ?? 0;
+    },
+
+    /** Count one more, whatever the value is: for a count nothing is decided on, such as refused sign-ups. */
+    async add(name: string): Promise<void> {
+      await updateRawItem(db, key(name), 'SET #kind = :kind, #id = :id ADD #value :one', {
+        names: { '#kind': 'kind', '#id': '_id', '#value': 'value' }, values: { ':kind': KIND, ':id': name, ':one': 1 }
+      });
     },
 
     /** Advance by `by` from the value read, inside the transaction; fails if it moved since. */

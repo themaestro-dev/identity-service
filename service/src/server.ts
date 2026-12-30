@@ -13,6 +13,7 @@ import { createMeRouter } from './routes/me-routes.js';
 import { createConnectionRouter } from './routes/connection-routes.js';
 import { createApprovalRouter } from './routes/approval-routes.js';
 import { createPrincipalRouter } from './routes/principal-routes.js';
+import { createSignupPassRouter } from './routes/signup-pass-routes.js';
 import { warnIfNoAnswerClients } from './services/approvals.js';
 import { assertBothWaysClients } from './services/sign-in-ways.js';
 import { verifyOwnToken } from './core/own-token.js';
@@ -94,6 +95,8 @@ async function bootstrap() {
   // Approval requests (maestro ADR-0063): a machine asks a named person to authorise acts, the person answers
   // with their own token. Also before the legacy `/v1` router.
   app.use('/v1/approvals', createApprovalRouter({ store, verifyToken: verifyOwnToken, record: recordConfig }));
+  // An application makes a pass for a person it invited (maestro ADR-0101 §6). Also before the legacy `/v1` router.
+  app.use('/v1/signup-passes', createSignupPassRouter({ store, verifyToken: verifyOwnToken }));
   app.use('/v1', sessionRoutes);
   // A service granted `principals:read_email` reads one person's email by principal id (maestro US-0283).
   app.use('/principals', createPrincipalRouter({ store, verifyToken: verifyOwnToken }));

@@ -1,10 +1,11 @@
 import express from 'express';
 import type { Request, Response } from 'express';
-import { adminService, lookService, metricsRecorder, passwordLinkService, store } from '../container.js';
+import { adminService, lookService, metricsRecorder, passwordLinkService, signupPolicyService, store } from '../container.js';
 import { requireAdmin, requireOperator, ADMIN_SCOPES } from '../core/admin-auth.js';
 import { frameFor, pageHeaders, signInPage } from '../look/page.js';
 import { languageOf } from '../look/words.js';
 import { LookRefused } from '../look/rules.js';
+import { SignupPolicyRefused } from '../services/signup-rules.js';
 import { AdminServiceError } from '../services/admin.js';
 import { UserServiceError } from '../services/users.js';
 import { createRateLimiter } from '../utils/rate-limit.js';
@@ -64,7 +65,7 @@ async function actOf(req: Request): Promise<ActContext> {
 
 function handleError(res: Response, error: unknown): Response {
   // A look refused names its field, so a screen can put the sentence beside it.
-  if (error instanceof LookRefused) {
+  if (error instanceof LookRefused || error instanceof SignupPolicyRefused) {
     return res.status(error.status).json({ error: error.code, error_description: error.message, field: error.field });
   }
   if (error instanceof AdminServiceError || error instanceof UserServiceError) {
@@ -185,6 +186,28 @@ router.post('/applications/:id/look/preview', lookLimiter, requireAdmin(ADMIN_SC
     const application = await lookService.preview(req.params.id, req.body?.look);
     const frame = frameFor({ application, realmLook: CONFIG.realmLook, pageBase: CONFIG.oauth.publicPagesBaseUrl ?? CONFIG.auth.jwtIssuer });
     res.status(200).set(pageHeaders(frame, "'none'")).send(signInPage({ frame, preview: true, language: languageOf(application) }));
+  } catch (e) { handleError(res, e); }
+});
+
+// The application's sign-up policy (maestro ADR-0101, US-0577). Read and written by the operator alone: no
+// application's credential and no other. The write's audit entry is in its own transaction.
+const signupPolicyLimiter = createRateLimiter({
+  limit: CONFIG.admin.rateLimit.perIpPerMinute,
+  globalLimit: CONFIG.admin.rateLimit.globalPerMinute
+});
+
+router.get('/applications/:id/signup-policy', signupPolicyLimiter, requireAdmin(ADMIN_SCOPES.clients), requireOperator, async (req, res) => {
+  try {
+    res.set('Cache-Control', 'no-store').json(await signupPolicyService.status(req.params.id));
+  } catch (e) { handleError(res, e); }
+});
+
+router.put('/applications/:id/signup-policy', signupPolicyLimiter, requireAdmin(ADMIN_SCOPES.clients), requireOperator, async (req, res) => {
+  try {
+    const policy = await signupPolicyService.set(req.params.id, req.body?.policy, {
+      subject: req.admin?.subject, prn: req.admin?.prn, method: req.method, path: req.originalUrl
+    });
+    res.json({ policy });
   } catch (e) { handleError(res, e); }
 });
 

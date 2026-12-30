@@ -61,6 +61,11 @@ describe.skipIf(!hasRepoTree)('deployment config actually reaches the container'
     expect(interpolatedByCompose().has('GOOGLE_AND_PASSWORD_CLIENTS')).toBe(true);
   });
 
+  // Dropped, a sign-up week would begin at midnight UTC, with no error anywhere (US-0577).
+  it('forwards REALM_TIME_ZONE, without which a sign-up week begins in UTC', () => {
+    expect(interpolatedByCompose().has('REALM_TIME_ZONE')).toBe(true);
+  });
+
   // Unset does not refuse: a dropped value leaves every client's operator token accepted (US-0423).
   it('forwards ADMIN_OPERATOR_CLIENTS, whose absence accepts an operator token of any client', () => {
     expect(interpolatedByCompose().has('ADMIN_OPERATOR_CLIENTS')).toBe(true);

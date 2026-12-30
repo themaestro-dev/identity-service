@@ -13,7 +13,7 @@
  * (`delete_client`, `delete_application`) stay HTTP-only for break-glass: least-privilege still applies
  * to removal, which registration does not need. Users/credentials/keys/invites are DB-owned runtime state.
  */
-import { adminService, store } from '../container.js';
+import { adminService, signupPolicyService, store } from '../container.js';
 import { principalHasScope, ADMIN_SCOPES, type AdminPrincipal } from '../core/admin-auth.js';
 import logger from '../utils/logger.js';
 import { actContextFor, type ActContext } from '../record/index.js';
@@ -28,6 +28,8 @@ export interface ToolDef {
   inputSchema: Record<string, unknown>;
   /** The tool writes its own audit entry inside its act's transaction, so the generic one on success is skipped (a refusal or an error is still written). */
   ownsAudit?: boolean;
+  /** Only the realm's operator may call it: a machine credential is refused, whatever its scopes. */
+  operatorOnly?: boolean;
   /** `principal` is the verified caller; a mutating tool resolves its act context from it (ADR-0022). */
   handler: (args: any, principal: AdminPrincipal) => Promise<unknown>;
 }
@@ -196,6 +198,29 @@ export const TOOLS: ToolDef[] = [
     inputSchema: obj({ applicationId: str, resources: strArr }, ['applicationId', 'resources']),
     handler: (a) => adminService.setApplicationResources(a.applicationId, a.resources)
   },
+  {
+    name: 'get_signup_policy',
+    description: "An application's sign-up policy (maestro ADR-0101) with what it has counted: this week's sign-ups, everyone with access, and this week's refusals by reason. `policy` is null for an application by invitation. The realm's operator only.",
+    areaScope: ADMIN_SCOPES.clients,
+    operatorOnly: true,
+    inputSchema: obj({ applicationId: str }, ['applicationId']),
+    handler: (a) => signupPolicyService.status(a.applicationId)
+  },
+  {
+    name: 'set_signup_policy',
+    description: "Open an application to new people, change its limits or messages, or pause it (maestro ADR-0101). The whole policy replaces what is there and holds from the next sign-in. The realm's operator only.",
+    areaScope: ADMIN_SCOPES.clients,
+    operatorOnly: true,
+    ownsAudit: true,
+    inputSchema: obj({
+      applicationId: str,
+      policy: obj({
+        perWeek: { type: 'integer' }, total: { type: 'integer' }, paused: { type: 'boolean' }, role: str, clientId: str,
+        messages: obj({ weekFull: str, full: str, paused: str })
+      }, ['perWeek', 'total', 'paused', 'role', 'clientId'])
+    }, ['applicationId', 'policy']),
+    handler: (a, p) => signupPolicyService.set(a.applicationId, a.policy, { subject: p.subject, prn: p.prn, method: 'MCP', path: 'set_signup_policy' })
+  },
   // Invites (RQ-0013) are runtime user-onboarding state — operational, not structural — so they
   // belong on the MCP surface alongside the other user tools (ADR-0011).
   {
@@ -281,6 +306,11 @@ async function handleToolCall(id: unknown, principal: AdminPrincipal, params: an
   if (!principalHasScope(principal, tool.areaScope)) {
     void deps.writeAudit(principal, tool.name, false, { denied: 'insufficient_scope' });
     return ok(id, { content: [{ type: 'text', text: `Forbidden: requires scope for ${tool.areaScope}` }], isError: true });
+  }
+
+  if (tool.operatorOnly && principal.kind !== 'operator') {
+    void deps.writeAudit(principal, tool.name, false, { denied: 'operator_only' });
+    return ok(id, { content: [{ type: 'text', text: 'Forbidden: only the realm\'s operator may do this, a person holding an operator role' }], isError: true });
   }
 
   try {

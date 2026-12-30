@@ -6,6 +6,7 @@ import { activeSessionsOf, endSessionsInBatches, SessionsCutShort } from './pers
 import { generateInviteCode, inviteCodeDigest, deriveInviteStatus } from './invites.js';
 import { operatorStanding, OPERATOR_GUARD } from './operators.js';
 import { LANGUAGES, type Language } from '../look/words.js';
+import { passScopeProblem } from './signup-rules.js';
 import type { Logger } from '../utils/logger.js';
 import type { AppRole, ApplicationDocument, AssignmentDocument, OAuthClientDocument, UserDocument } from '../models/index.js';
 import { ConditionFailed, type Store, type Transaction } from '../db/index.js';
@@ -335,17 +336,18 @@ export function createAdminService(deps: AdminServiceDependencies) {
 
   // --- Applications (ADR-0020): the product-level registration ---
 
-  /** An application without its look, which has a read of its own (services/looks.ts): a logo is bulk. */
-  const withoutLook = ({ look: _look, ...rest }: ApplicationDocument) => rest;
+  /** An application without its look, which has a read of its own (services/looks.ts): a logo is bulk. And
+   *  without its sign-up policy, which only the operator reads (services/signup-policy.ts). */
+  const registration = ({ look: _look, signupPolicy: _policy, ...rest }: ApplicationDocument) => rest;
 
   async function listApplications() {
-    return (await store.applications.list()).map(withoutLook);
+    return (await store.applications.list()).map(registration);
   }
 
   async function getApplication(id: string) {
     const app = await store.applications.get(id);
     if (!app) throw new AdminServiceError('Application not found', 404, 'application_not_found');
-    return withoutLook(app);
+    return registration(app);
   }
 
   /** Create an application. */
@@ -401,6 +403,10 @@ export function createAdminService(deps: AdminServiceDependencies) {
   async function setApplicationRoles(applicationId: string, roles: AppRole[]): Promise<AppRole[]> {
     const catalogue = normalizeRoleCatalogue(roles);
     await refuseHeldRoleRemoval(await getApplication(applicationId), catalogue);
+    const signedUpTo = (await store.applications.get(applicationId))?.signupPolicy?.role;
+    if (signedUpTo && !catalogue.some((r) => r.key === signedUpTo)) {
+      throw new AdminServiceError(`The catalogue was not saved: role "${signedUpTo}" is the one the sign-up policy gives a new person. Change the policy first.`, 409, 'role_in_signup_policy');
+    }
     const updated = await store.applications.update(applicationId, { roles: catalogue, updatedAt: nowFn() });
     if (!updated) throw new AdminServiceError('Application not found', 404, 'application_not_found');
     deps.logger?.info?.({ applicationId, roles: catalogue.length }, 'admin set application role catalogue');
@@ -473,6 +479,8 @@ export function createAdminService(deps: AdminServiceDependencies) {
     if (input.claims !== undefined && (typeof input.claims !== 'object' || input.claims === null || Array.isArray(input.claims))) {
       throw new AdminServiceError('claims must be an object', 400, 'invalid_input');
     }
+    const scopeProblem = passScopeProblem(input.scopes ?? []);
+    if (scopeProblem) throw new AdminServiceError(`The credential was not registered: ${scopeProblem}`, 400, 'invalid_input');
     const application = await store.applications.get(input.applicationId);
     if (!application) throw new AdminServiceError('Application not found', 404, 'application_not_found');
 
@@ -691,7 +699,7 @@ export function createAdminService(deps: AdminServiceDependencies) {
           email: identity.identityEmail?.trim().toLowerCase(),
           emailVerified: identity.emailVerified ?? false,
           linkedAt: nowFn()
-        }, nowFn());
+        }, nowFn(), { evenIfDisabled: true });   // an operator may prepare a disabled account
       } catch (err) {
         if (err instanceof ConditionFailed && err.label === 'identity') throw new AdminServiceError('Identity is already linked to another user', 409, 'identity_linked');
         throw err;
