@@ -175,8 +175,9 @@ history is in git.
 ## Management-plane admin client & MCP server — ADR-0007
 
 An agent, a script or break-glass use of the `/admin/v1` API and the MCP server authenticates with a
-`client_credentials` token carrying the `admin` scope; an operator's own token is accepted too (below). That principal is seeded as a dedicated client
-(`identity-admin-mcp`, under the `identity-service` application) in the realm's seed file.
+`client_credentials` token carrying the `admin` scope; an operator's own token is accepted too (below). The
+`client_credentials` principal is seeded as a dedicated client (`identity-admin-mcp`, under the `identity-service`
+application) in the realm's seed file.
 
 The **one** secret value lives in **two** places (it must be identical in both — same pattern as
 `MAESTRO_RUNTIME_CLIENT_SECRET`):

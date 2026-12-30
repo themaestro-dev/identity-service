@@ -754,7 +754,7 @@ configuration](../guides/tenant-config.md#the-sign-in-page-on-a-domain-of-its-ow
 
 The authenticated, audited surface for day-2 operations: applications, credentials (OAuth clients), users,
 signing keys, and statistics. Mounted at `/admin/v1` (override with `ADMIN_API_BASE_PATH`; disable the whole surface with
-`ADMIN_API_ENABLED=false`). The HTTP API, the and the [MCP server](../design/architecture.md#management-plane-adr-0007) sit on the same service layer, auth, and audit path.
+`ADMIN_API_ENABLED=false`). The HTTP API and the [MCP server](../design/architecture.md#management-plane-adr-0007) sit on the same service layer, auth, and audit path.
 
 ### Authentication & scopes
 
