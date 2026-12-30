@@ -46,7 +46,7 @@ Terms where identity-service's business language and code diverge, or that a con
 - **Application role / role catalogue** — the set of roles that exist *for one application*, declared on
   the **application** as `roles: [{ key, name?, description? }]` (ADR-0019; owned by the application since
   ADR-0020, not by any single credential). `key` is the stable token value; `name`/`description` are for
-  the console. Seed-bootstrapped **and** runtime-editable via the management plane
+  the person reading the catalogue. Seed-bootstrapped **and** runtime-editable via the management plane
   (`GET/PUT /applications/:id/roles`); the live DB is authoritative (ADR-0008). An assignment grants a
   user a subset of the target application's catalogue.
 
@@ -155,7 +155,7 @@ Terms where identity-service's business language and code diverge, or that a con
   (still published, so its tokens verify until retired).
 
 - **Management plane** — the authenticated, audited day-2 surface (ADR-0007): the HTTP `/admin/v1` API,
-  an MCP server, and an operator console, all over one service layer. Manages **applications** (their role
+  an MCP server, both over one service layer. Manages **applications** (their role
   catalogues, members, and **credentials** — ADR-0020), users, **assignments** (user↔app entitlements —
   ADR-0019), invites, rotates secrets and signing keys, and serves statistics. Network-restricted — kept off
   the public token-issuance surface. Distinct from the runtime OAuth/session endpoints.
@@ -166,15 +166,14 @@ Terms where identity-service's business language and code diverge, or that a con
   tokens are this service's own client tokens, verified against its own JWKS — there is no separate admin
   issuer. Contrast **scope** (client runtime authorization) and **roles** (the user, per app).
 
-- **Operator / platform_admin** — the human who drives the admin console. Under ADR-0019/0020 the operator is
-  no longer a user carrying a deployment-wide role; instead **`identity-console` is itself an application**
-  whose role catalogue holds **`platform_admin`** (with a user-login credential under it), and the operator
-  holds an `identity-console` assignment granting that role (folding ADR-0010). The management plane still
-  reads the token's `roles` claim and matches
-  `ADMIN_OPERATOR_ROLES` (default `platform_admin`) — only the *source* of that claim moved from
-  `user.roles` to the identity-console assignment. Where `ADMIN_OPERATOR_CLIENTS` is set, the role counts only
-  in a token issued (`azp`) to one of those clients (maestro ADR-0088 §2). The bootstrap operator
-  (`admin@identity-service.fps4.nl`) is always seeded with that assignment so the console is never lockable.
+- **Operator / platform_admin** — the human who looks after the realm, on the tenant's maestro console. Under
+  ADR-0019/0020 the operator is not a user carrying a deployment-wide role: **`platform_admin`** is a role in the
+  catalogue of the **application** whose console the operator signs in to (in a tenant, `maestro`), and the
+  operator holds an assignment to it granting that role (folding ADR-0010). The management plane reads the
+  token's `roles` claim and matches `ADMIN_OPERATOR_ROLES` (default `platform_admin`). Where
+  `ADMIN_OPERATOR_CLIENTS` is set, the role counts only in a token issued (`azp`) to one of those clients
+  (maestro ADR-0088 §2). The realm's seed gives its bootstrap operator that assignment, so the operator is not
+  locked out.
 
 - **Approval request** — an `apr-…` item (`approvals`, maestro ADR-0063): a machine credential (an agent's or a workload's) asks a
   named person to authorise one or more **acts**, each naming the service that will run it (`audience`), the
@@ -191,6 +190,6 @@ Terms where identity-service's business language and code diverge, or that a con
   stdio JSON-RPC). A thin adapter over the same service layer + admin-auth + audit as the HTTP API — one
   authorization model, two transports — so agents can drive onboarding and rotation as typed tools.
 
-- **Admin console** — the operator-facing web app (`@fps4/identity-service-console`, Next.js) over
-  `/admin/v1`. A thin server-side client holding no database credentials; the admin token never reaches
-  the browser. Distinct from the consumer-facing `<Login/>` widget shipped in `react/`.
+- **Identity pages** — where the operator looks after the realm: the pages of the tenant's **maestro console**
+  that call `/admin/v1` with the operator's own token. They are not part of this repository: identity-service is
+  API-only, run once per tenant ([ADR-0026](docs/design/decisions/0026-api-only-no-console-no-ui-package.md)).

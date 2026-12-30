@@ -1,11 +1,20 @@
 # identity-service
 
 A standalone identity service (a self-hosted IdP) shared across products — one deployment is one realm
-with a single shared user pool ([ADR-0018](docs/design/decisions/0018-collapse-tenant-into-deployment.md)). It ships the
-service (OAuth 2.0 + OIDC token issuance), a headless SDK, an optional drop-in React `<Login/>`, an
-authenticated management plane (HTTP `/admin/v1` + an MCP server for agents), and an optional operator
-admin console. It owns **authentication** (who you are); consuming products keep their own
-**authorization** (what you may do).
+with a single shared user pool ([ADR-0018](docs/design/decisions/0018-collapse-tenant-into-deployment.md)). It owns
+**authentication** (who you are); consuming products keep their own **authorization** (what you may do).
+
+It is **API-only** and **run once per tenant**: each tenant runs its own instance, its realm, and one instance
+never serves several tenants. It ships the service (OAuth 2.0 + OIDC token issuance, with the sign-in and
+set-password pages the protocol needs, a person's own routes, and an authenticated management plane: HTTP
+`/admin/v1` and an MCP server for agents) and a headless SDK. It has no console of its own:
+
+- the realm's **operator** works in the tenant's maestro console (the **Identity** pages);
+- a **product registers** by a change to the tenant's seed (its application and clients), which the tenant's
+  deploy applies.
+
+See [ADR-0026](docs/design/decisions/0026-api-only-no-console-no-ui-package.md) and maestro's
+[ADR-0088](https://maestro.fps4.nl/artifacts/art-rbf9w14sg6).
 
 ## Project Layout
 
@@ -20,10 +29,6 @@ identity-service/
  │    ├── Dockerfile   # Container build
  ├── sdk/              # Headless TypeScript client for the API
  │    └── src/
- ├── react/            # Optional React UI: drop-in <Login/> (@themaestro-dev/identity-service-react)
- │    └── src/
- ├── console/          # Optional operator admin console (Next.js, @fps4/identity-service-console)
- │    └── app/
  ├── config/           # seed.example.yaml → seed.yaml (gitignored): applications (+role catalogues + credentials) + users + assignments
  ├── docs/             # Two-plane docs: design/ · reference/ · guides/ · product/ (index: docs/README.md)
  └── README.md
@@ -86,7 +91,7 @@ An agent or a service asks that a named person authorise one or more **acts** (m
 | `GET /v1/approvals/{id}` | the requester (a machine token) or the approver (their own token) | `401` · `403` a token that names no one who may use this · `404` anyone else, and an id that is none |
 | `POST /v1/approvals/{id}/approve`, `…/refuse` | the approver, with their own token issued to the console's client, once | `401` · `403` a token of any other client or one naming none, a machine token, anyone else than the approver, or no console client configured · `404` no such request · `409` it is no longer pending (answered, or expired) |
 
-**Who answers a request.** A request is answered only from the console. The deployment names the console's client in **`APPROVAL_ANSWER_CLIENTS`** (client ids, comma-separated; **no default** — unset, no request can be answered and the service logs a warning at start). A person's access token names the client it was issued to in a signed **`azp`** claim, on every grant that issues one (authorization code, password, refresh); `approve` and `refuse` accept a person's token whose `azp` is one of those clients and refuse, with `403` and a sentence that says why, a token of any other client (an MCP bridge's, a CLI's), a token that names no client (issued before the claim existed; it lives 15 minutes), an agent's or a workload's token (`cid`, of any client), and every answer when the setting is unset. The check comes before the request is read: a refusal writes nothing — no audit entry, no event, the request stays `pending` — and is one warning in the service log naming the principal, the request and the token's client. Making, reading and listing requests do not depend on the client: a person's token of any client still lists and reads the requests that name them. A machine token's `cid` is unchanged, and a person's token never carries one.
+**Who answers a request.** A request is answered only from the console — in a tenant's deployment, its maestro console. The deployment names the console's client in **`APPROVAL_ANSWER_CLIENTS`** (client ids, comma-separated; **no default** — unset, no request can be answered and the service logs a warning at start). A person's access token names the client it was issued to in a signed **`azp`** claim, on every grant that issues one (authorization code, password, refresh); `approve` and `refuse` accept a person's token whose `azp` is one of those clients and refuse, with `403` and a sentence that says why, a token of any other client (an MCP bridge's, a CLI's), a token that names no client (issued before the claim existed; it lives 15 minutes), an agent's or a workload's token (`cid`, of any client), and every answer when the setting is unset. The check comes before the request is read: a refusal writes nothing — no audit entry, no event, the request stays `pending` — and is one warning in the service log naming the principal, the request and the token's client. Making, reading and listing requests do not depend on the client: a person's token of any client still lists and reads the requests that name them. A machine token's `cid` is unchanged, and a person's token never carries one.
 
 **What the check rests on.** `azp` is the client the token was issued to, and nothing more: it says which client asked, not who is holding the token. A public client is not authenticated, so on the **password** grant anyone who holds a person's password can name that client and obtain a token that answers. Choose the client named in `APPROVAL_ANSWER_CLIENTS` so that only the console can obtain its tokens: an `authorization_code` client whose redirect URIs are all on the console's origin is the strong form (a token is delivered only to the console). A client that also allows the password grant narrows the check to "whoever holds the person's password". In both cases the check does what it is for: a person's token issued to another client (an MCP bridge's, a CLI's), where an agent is at work, does not answer a request.
 
@@ -172,32 +177,6 @@ const token = await client.completeGoogleLogin({
 
 Run `npm install && npm run build` inside `sdk/` to compile distributable assets. Consumers need a `fetch` implementation (Node 18+ or polyfill); the login helpers also require WebCrypto (browser or Node 18+).
 
-### React login component
-
-For React consumers, `@themaestro-dev/identity-service-react` (in `react/`) ships a drop-in `<Login/>` for the
-local email/password IdP — so apps don't rebuild the form. It's a **separate, opt-in** package (React
-peer dependency only); the headless SDK stays UI-free.
-
-```tsx
-import { Login } from '@themaestro-dev/identity-service-react';
-
-<Login
-  baseUrl="https://auth-dev.example.com"
-  clientId="client-local"
-  onSuccess={(token) => sessionStorage.setItem('access_token', token.accessToken)}
-/>
-```
-
-See [`react/README.md`](react/README.md) for styling (Tailwind/shadcn) and the full API.
-
-### Operator admin console
-
-For day-2 operations, `@fps4/identity-service-console` (in `console/`) is an **optional** Next.js app — a
-thin server-side client over the `/admin/v1` management plane (ADR-0007): dashboards plus **application**
-(with role-catalogue, members, and credentials — ADR-0020), user, assignment, and signing-key management.
-The admin bearer token stays in server env and never reaches the browser; no direct database access.
-Distinct from the consumer-facing `<Login/>` widget. See [`console/README.md`](console/README.md).
-
 ## Where this repository lives
 
 This repository is `themaestro-dev/identity-service`, public. It moved on 2026-12-19 from
@@ -207,14 +186,11 @@ working. Never create a repository called `fps4/identity-service` again, or the 
 deploys from this repository (its workflows run on GitHub-hosted runners and end at the gate).
 
 **Packages.** GitHub Packages takes a package into the scope of the repository's owner, so from here
-the two packages are published as `@themaestro-dev/identity-service-sdk` (`sdk/`, 0.1.0) and
-`@themaestro-dev/identity-service-react` (`react/`, 0.3.0); each package directory's `.npmrc` maps the
-`@themaestro-dev` scope to `https://npm.pkg.github.com`. The two earlier packages,
-`@fps4/identity-service-sdk` (0.1.0) and `@fps4/identity-service-react` (0.3.0), stay in fps4 as
-published and are not republished; no repository of fps4's was found installing either on 2026-12-17.
-The server and console packages (`@fps4/identity-service-server`, `@fps4/identity-service-console`) are
-private and never published; they keep their names for now, as does the `@fps4/maestro-spine`
-dependency, which is maestro's to move.
+the SDK is published as `@themaestro-dev/identity-service-sdk` (`sdk/`); its directory's `.npmrc` maps the
+`@themaestro-dev` scope to `https://npm.pkg.github.com`. The earlier `@fps4/identity-service-sdk` (0.1.0)
+stays in fps4 as published and is not republished; no repository of fps4's was found installing it on
+2026-12-17. The server package (`@fps4/identity-service-server`) is private and never published; it keeps
+its name for now, as does the `@fps4/maestro-spine` dependency, which is maestro's to move.
 
 **The organisation's rules on this repository**, read with `organisation-rules.sh themaestro-dev --check`
 on 2026-12-19 (25 hold, 0 fail, 0 cannot be told overall):
@@ -242,7 +218,6 @@ Docs follow a two-plane structure — see [`docs/README.md`](docs/README.md) for
 - [`docs/reference/api.md`](docs/reference/api.md) – endpoint contract (incl. `/admin/v1`) and token shape.
 - [`docs/guides/tenant-config.md`](docs/guides/tenant-config.md) – deployment configuration & OAuth clients.
 - [`docs/guides/deployment.md`](docs/guides/deployment.md) – how the service is deployed, plus nightly backups & recovery.
-- [`console/README.md`](console/README.md) – the optional operator admin console over `/admin/v1`.
 - [`docs/product/`](docs/product) – the `RQ-*` functional specs (e.g. `RQ-0001` adds user identity via Google SSO, issued as a verifiable JWT).
 - [`docs/design/decisions/`](docs/design/decisions) – architecture decision records (ADRs).
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) – how to build & test the packages.
@@ -275,7 +250,6 @@ earlier self-hosted deploy, seed and migration workflows are gone.
 | Relay | a scheduled Lambda (every minute, one invocation at a time) runs the spine's relay handler over this service's outbox ([ADR-0022](docs/design/decisions/0022-maestro-principal-ids-and-lifecycle-events.md) §5) into the archive bucket and the FIFO topic the spine's module owns; its role is its log, the table and the spine's `relay_policy_json`, attached unchanged; it holds no secret |
 | Backups | a scheduled Lambda (02:30 UTC nightly) pages the whole table to a versioned, encrypted, never-public S3 bucket, one file per item kind; expires by a lifecycle rule; alarms on an error and on silence. Point-in-time recovery on the table is the second line |
 | Alarms | API 5xx (≥ 5 in 5 min); backup errors (≥ 1 in a day), backup silent (no invocation in a day — missing data breaches); relay errors (≥ 1 in an hour), relay silent (no invocation in 15 min — missing data breaches), relay refused (the spine refused an event — `maestro/spine` `Refused`, `function=relay`, `component=identity`; that workspace's relay is stopped until a person looks) |
-| Console | **not in the module** — see [the console](#the-console) below |
 
 **Bundles.** `npm run bundle` in `service/` (Node 22) esbuilds the server to `bundle/service.zip` — one
 `index.mjs` plus `run.sh` for the Web Adapter's zip mode — the backup to `bundle/backup.zip` and the relay
@@ -483,20 +457,6 @@ Point-in-time recovery on the table, which the module turns on, is the second li
 last 35 days, restored by AWS to a new table. `key_store` items hold the signing keys encrypted under
 `OAUTH_KEY_PASSPHRASE`: restore with the same passphrase or the realm cannot sign. Backups are recovery
 points, not the record — the bucket has no Object Lock and a lifecycle rule expires them.
-
-### The console
-
-The operator console (`console/`, Next.js 15) is **not deployed by this module**. It builds with
-OpenNext (`npx @opennextjs/aws build` produces a server function, an image optimiser, a revalidation
-queue and a DynamoDB tag cache), but the community Terraform module for it
-(`RJPearson94/open-next/aws`, v3.7) documents OpenNext v2 and v3 while `@opennextjs/aws` is at 4.x,
-needs the AWS provider ≥ 6.29 configured five times (`server_function`, `iam`, `dns`, `global`) plus
-the `archive` and `local` providers, and uploads assets and mutates resources through bash + AWS CLI
-`local-exec` scripts — outside `plan` as the review artefact (ADR-0016) and beyond what a mocked provider
-or LocalStack can prove. Its `NEXT_PUBLIC_*` values are also baked at build time, so it is built per
-tenant after the issuer is fixed. The console is a surface; the API and JWKS are what M1 needs. It
-follows as its own module once a tenant can apply it against a real account — a single Lambda behind
-CloudFront is likely enough for a console with no ISR and no images.
 
 See [`docs/guides/deployment.md`](docs/guides/deployment.md) for the short form, provisioning the
 management-plane admin client and MCP server, and how a consumer's verifier env lines up with what the

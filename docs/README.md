@@ -2,7 +2,7 @@
 title: identity-service documentation index
 summary: The documentation index for identity-service — the two-plane Docs/Delivery layout and where each shelf lives.
 status: current
-last_updated: 2026-06-23
+last_updated: 2026-12-30
 owners: [architect]
 related:
   - docs/overview.md
@@ -56,10 +56,14 @@ work warrants it.
 | maestro M1 — the store is one DynamoDB table per deployment, made by the module, reached by a role (maestro ADR-0018) | [ADR-0023](./design/decisions/0023-the-store-is-dynamodb.md) |
 | maestro — a person's preferences on their profile, per application (maestro ADR-0029) | [ADR-0024](./design/decisions/0024-preferences-on-the-persons-profile.md) |
 | identity-service — Google federates one client at a time, so one application can move without moving the realm | [ADR-0025](./design/decisions/0025-google-can-federate-one-client-at-a-time.md) |
+| identity-service — API-only, run once per tenant: the console and the React package are removed (maestro ADR-0088) | [ADR-0026](./design/decisions/0026-api-only-no-console-no-ui-package.md) |
 
-The **management plane** (HTTP `/admin/v1` + MCP + admin console) and the repositioning as a standalone
+The **management plane** (HTTP `/admin/v1` + MCP) and the repositioning as a standalone
 identity service are decided in [ADR-0007](./design/decisions/0007-management-api-mcp-and-standalone-identity-service.md),
 which revisits the ADR-0001/0003 deferral of an admin-authenticated API once an admin-auth layer existed.
+
+The requirements above that describe a console or React components are history: both were removed, and the
+operator works in the tenant's maestro console ([ADR-0026](./design/decisions/0026-api-only-no-console-no-ui-package.md)).
 
 ## Agent-facing files (repo root)
 

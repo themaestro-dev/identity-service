@@ -67,39 +67,6 @@ jobs:
       - run: npm install
       - run: npm run build
 
-  react:
-    name: react (build + test)
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: react
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 20
-      - run: npm install
-      - run: npm run build
-      - run: npm test -- --run
-
-  console:
-    name: console (build + test)
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: console
-    # Build + vitest unit/component tests (RQ-0008). The Playwright smoke (npm run test:e2e) is local —
-    # it is not wired into the gate yet (it needs a browser install step); nothing about the runner
-    # stops it any more.
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 20
-      - run: npm install
-      - run: npm run build
-      - run: npm test
-
   dependency-scan: # fps4 security floor (standards/security.yaml) — the advisory-DB vuln scan, BLOCKING.
     # DISTINCT from secret-scan: this asks "is a package we depend on known-bad?". Trivy filesystem scan
     # on HIGH,CRITICAL with --ignore-unfixed (only actionable advisories gate, so transitive unfixed noise

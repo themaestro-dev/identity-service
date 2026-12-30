@@ -2,7 +2,7 @@
 title: "0007: An authenticated management plane (HTTP API + MCP + admin console) over live MongoDB with nightly backups — and repositioning as a standalone identity service"
 summary: "Stand up an authenticated, audited management plane (HTTP /admin/v1 + MCP + admin console) over live MongoDB with nightly encrypted backups, and reposition the project as a standalone identity service."
 status: accepted
-last_updated: 2026-06-23
+last_updated: 2026-12-30
 date: 2026-06-23
 related:
   - ./0001-local-credential-idp.md
@@ -11,6 +11,9 @@ related:
   - ../../guides/deployment.md
   - ../architecture.md
 ---
+
+> **Superseded in part (2026-12-30) by [ADR-0026](0026-api-only-no-console-no-ui-package.md):** the admin web
+> console (§5) and the React package (§7) are removed. The management plane is the HTTP API and the MCP server.
 
 ## Context
 

@@ -2,7 +2,7 @@
 title: "0016: Opt-in card chrome for <Login/>/<Register/> — a `card` prop, default off, shared shell"
 summary: "RQ-0016 gives the React drop-ins an Auth0-Universal-Login look without imposing it. Decisions: add a `card?: boolean | CardOptions` prop to <Login/> and <Register/> that wraps the form in a shared AuthCard shell (brand header + elevated card + optional footer + full-viewport page), rather than a separate <AuthLayout> the host must assemble or a breaking restyle of the bare form; keep it OFF by default so existing consumers' rendered output is byte-identical (guarded by a render test); in card mode move the title into the card header as <h1>, fill the card, and go full-width, while field styling still follows classNames/unstyled; export the AuthCard shell for reuse; and add react-dom only as a dev dependency for the one render test. This revisits ADR-0015's 'card chrome stays host-owned' now that it is opt-in and additive, not imposed."
 status: accepted
-last_updated: 2026-07-03
+last_updated: 2026-12-30
 date: 2026-07-03
 related:
   - ./0015-react-register-drop-in.md
@@ -11,6 +11,9 @@ related:
   - ../../product/RQ-0003-react-login-component.md
   - ../../product/RQ-0015-react-register-component.md
 ---
+
+> **Superseded (2026-12-30) by [ADR-0026](0026-api-only-no-console-no-ui-package.md):** the React package and
+> its `react/` tree are removed, so nothing is left for this decision to govern.
 
 ## Context
 

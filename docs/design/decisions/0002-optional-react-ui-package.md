@@ -1,14 +1,18 @@
 ---
 title: "0002: An optional React UI package (drop-in Login), separate from the headless SDK"
 summary: "Ship the drop-in React Login as a separate, opt-in package so server-side consumers of the headless SDK never pull in React."
-status: accepted
-last_updated: 2026-06-01
+status: superseded
+superseded_by: ./0026-api-only-no-console-no-ui-package.md
+last_updated: 2026-12-30
 date: 2026-06-01
 related:
   - 0001-local-credential-idp.md
   - ../../product/RQ-0003-react-login-component.md
   - ../../product/RQ-0001-workspace-user-identity-google-sso.md
 ---
+
+> **Superseded (2026-12-30) by [ADR-0026](0026-api-only-no-console-no-ui-package.md):** the React package
+> and its `react/` tree are removed. The headless SDK stays.
 
 ## Context
 

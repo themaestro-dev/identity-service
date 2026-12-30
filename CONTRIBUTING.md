@@ -1,7 +1,7 @@
 # Contributing
 
-Thanks for your interest in contributing to `identity-service`. This repo is three independent
-packages — `service/` (the API), `sdk/` (the headless client), and `react/` (the optional UI) — each
+Thanks for your interest in contributing to `identity-service`. This repo is two independent
+packages — `service/` (the API) and `sdk/` (the headless client) — each
 with its own `package.json`, built and tested on its own. There is no root build.
 
 For the full agent/developer guide (guardrails, code style, Definition of Done), see
@@ -18,16 +18,14 @@ Build each package you change from its own directory:
 ```bash
 cd service && npm ci && npm run build     # the API
 cd sdk     && npm install && npm run build # the headless client
-cd react   && npm install && npm run build # the optional React UI
 ```
 
 ## Test
 
-Run each package's test suite from its directory (CI runs these in `.github/workflows/dod.yml`):
+Run the service's test suite from its directory (CI runs these in `.github/workflows/dod.yml`):
 
 ```bash
 cd service && npm test -- --run
-cd react   && npm test -- --run
 ```
 
 A change is done when the affected packages build and test green, and any docs describing changed

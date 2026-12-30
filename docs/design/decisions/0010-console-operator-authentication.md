@@ -2,7 +2,7 @@
 title: "0010: Per-actor operator authentication for the admin console — user identity tokens with an operator role on the management plane"
 summary: "Let the admin console sign operators in with identity-service's own OAuth password grant and forward the operator's user token to /admin/v1, so the management plane attributes each action to a human. The admin authorizer accepts a user identity token whose roles claim carries a configured operator role, in addition to today's machine (client_credentials) tokens."
 status: accepted
-last_updated: 2026-06-25
+last_updated: 2026-12-30
 date: 2026-06-25
 related:
   - ./0007-management-api-mcp-and-standalone-identity-service.md
@@ -12,6 +12,10 @@ related:
   - ./0019-application-assignments-and-app-roles.md
   - ../architecture.md
 ---
+
+> **Superseded in part (2026-12-30) by [ADR-0026](0026-api-only-no-console-no-ui-package.md):** the console as a
+> client of the management plane (§4) is removed. An operator still acts with their own token, on the tenant's
+> maestro console.
 
 > **Reworked by [ADR-0019](0019-application-assignments-and-app-roles.md) (2026-07-09):** the operator
 > role is no longer a deployment-wide `user.roles` value — `platform_admin` is now a role in the

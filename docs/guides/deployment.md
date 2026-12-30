@@ -28,7 +28,7 @@ function (Node 22, arm64) behind the [Lambda Web Adapter](https://github.com/aws
 layer and an HTTP API Gateway with one `$default` route, the relay and the backup as scheduled Lambdas,
 and the backup bucket; each function's role is granted the table, and no database credential exists. The README's
 [Deployments](../../README.md#deployments) section is the reference: the inputs table, a root that
-composes the module, the issuer, secrets, seeding, backups and the console's status. The short form:
+composes the module, the issuer, secrets, seeding and backups. The short form:
 
 - **The code** is `npm run bundle` in `service/` (Node 22): `bundle/service.zip` (the server plus
   `run.sh` for the adapter's zip mode) and `bundle/backup.zip`; `npm run sbom` adds a CycloneDX SBOM per
@@ -51,7 +51,6 @@ composes the module, the issuer, secrets, seeding, backups and the console's sta
   the first request and never change it without re-encrypting.
 - **The web adapter layer** is an input (`web_adapter_layer_arn`): its ARN carries AWS's account id,
   which a public repository may not hold.
-- **The console** is not in the module — the README says why and what follows.
 
 The tenant's private repository (`fps4/maestro-config-<tenant>` —
 [`maestro/docs/tenancy-and-config.md`](https://github.com/themaestro-dev/maestro/blob/main/docs/tenancy-and-config.md)) composes the
@@ -111,7 +110,7 @@ docker compose -f docker/compose.yaml -f docker/compose.dev.yaml ps
 ```
 
 The stack is DynamoDB Local (its data on a named volume), a one-shot `table-init` that makes the table
-from [`service/src/db/table.ts`](../../service/src/db/table.ts), the service and the console. The image
+from [`service/src/db/table.ts`](../../service/src/db/table.ts), and the service. The image
 build runs `npm run build`; the tests run in the DoD gate against DynamoDB Local (an image build has no
 network to it). DynamoDB Local is published on `${DYNAMODB_PORT:-8000}` for a seed run from the host.
 
@@ -128,8 +127,8 @@ git, and no `age` master key.
   `maestro-fps4/identity/seed.yaml`; only `${ENV}` references, no plaintext). This repository commits no
   realm's seed — [`config/seed.example.yaml`](../../config/seed.example.yaml) is the template, and
   `config/seed.yaml` is a gitignored local copy for the compose stack. It stands up a brand-new **empty** deployment; the table is never recreated by a deploy (`prevent_destroy`),
-  so steady-state data is never wiped. Day-2 changes go through the **management plane** (`/admin/v1` +
-  MCP + console — ADR-0007), not a re-seed.
+  so steady-state data is never wiped. Day-2 changes go through the **management plane** (`/admin/v1` and
+  MCP — ADR-0007; for the operator, the maestro console's Identity pages), not a re-seed.
 - **Bootstrap seed** (rare — an empty table only): supply the `${ENV}` values from the environment (an
   operator shell, or the tenant pipeline's secrets), from `service/`, against the deployment's table — a
   tenant's seed file lives in its `maestro-config-<tenant>` repository and its pipeline runs this as a
@@ -150,9 +149,9 @@ git, and no `age` master key.
   The seed carries the ADR-0020 nested shape: **applications** (each with its **role catalogue** `roles:` and
   its **credentials**) and each user's **assignments** (`assignments: [{ application, roles? }]`) — see the
   [deployment-configuration guide](./tenant-config.md#application-role-catalogues--assignments-adr-0019).
-  **Operator safeguard:** the bootstrap operator (`admin@identity-service.fps4.nl`) is always seeded with an
-  assignment to the **`identity-console` application** granting `platform_admin`, so with global entitlement
-  enforcement the console is never accidentally lockable.
+  **Operator safeguard:** the realm's seed gives its bootstrap operator an assignment carrying `platform_admin`
+  on the application whose console they sign in to (in a tenant, `maestro`), and every run of the seed puts it
+  back, so with global entitlement enforcement the operator is never accidentally locked out.
 
 ### Nightly backups & point-in-time recovery — ADR-0008, ADR-0023
 
@@ -180,9 +179,10 @@ history is in git.
 
 ## Management-plane admin client & MCP server — ADR-0007
 
-The `/admin/v1` API, the MCP server, and the admin console all authenticate with a `client_credentials`
-token carrying the `admin` scope. That principal is seeded as a dedicated client
-(`identity-admin-mcp`, under the `identity-service` application) in the realm's seed file.
+An agent, a script or break-glass use of the `/admin/v1` API and the MCP server authenticates with a
+`client_credentials` token carrying the `admin` scope; an operator's own token is accepted too (below). The
+`client_credentials` principal is seeded as a dedicated client (`identity-admin-mcp`, under the `identity-service`
+application) in the realm's seed file.
 
 The **one** secret value lives in **two** places (it must be identical in both — same pattern as
 `MAESTRO_RUNTIME_CLIENT_SECRET`):
@@ -205,7 +205,7 @@ Provision it:
      TABLE_NAME=identity-service DYNAMODB_ENDPOINT=http://localhost:8000 npm run seed
    ```
 
-3. **Mint a token** (any caller — the console, `curl`, a test):
+3. **Mint a token** (any caller — `curl`, a script, a test):
 
    ```bash
    curl -s -XPOST https://<issuer>/oauth2/token -d grant_type=client_credentials \
@@ -275,9 +275,8 @@ the token-issuing one) — verified through the same admin-auth + audit path.
 
    The operator signing in needs an **active assignment** to that client's application carrying a
    `platform_admin` role (`ADMIN_OPERATOR_ROLES`) — that is what `admin-auth` maps to the `admin`
-   superscope, and it, not the credential, is where the authority comes from. The realm's seed grants it
-   to its bootstrap operator (an `identity-console` / `platform_admin` assignment). Without it the login succeeds and the MCP call
-   is still refused, by design.
+   superscope, and it, not the credential, is where the authority comes from. The realm's seed is where the
+   bootstrap operator is granted it. Without it the login succeeds and the MCP call is still refused, by design.
 
    Where `ADMIN_OPERATOR_CLIENTS` is set (it should be —
    [deployment configuration](./tenant-config.md#naming-the-clients-an-operator-signs-in-with)), this browser

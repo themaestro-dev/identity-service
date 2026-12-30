@@ -1,5 +1,5 @@
 # Root .dockerignore — applies ONLY to builds whose context is the repo root (docker/seed.Dockerfile).
-# The service/console images build from their own subdir contexts, so this does not affect them.
+# The service image builds from its own subdir context, so this does not affect it.
 # Keep the seeder context to service/ + config/ + docker/ and drop everything heavy/irrelevant.
 **/node_modules
 **/.next
@@ -8,8 +8,6 @@
 **/*.tsbuildinfo
 .git
 .github
-console
-react
 sdk
 docs
 tests

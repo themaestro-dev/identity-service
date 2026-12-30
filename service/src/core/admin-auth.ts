@@ -82,7 +82,7 @@ export function warnIfAnyClientMayOperate(
   operatorRoles: readonly string[] = CONFIG.admin.operatorRoles
 ): boolean {
   if (operatorClients.length > 0 || operatorRoles.length === 0) return false;
-  log.warn('admin: ADMIN_OPERATOR_CLIENTS is not set; operator tokens are accepted from any client. Set it to the client ids an operator signs in with, the admin console\'s among them');
+  log.warn('admin: ADMIN_OPERATOR_CLIENTS is not set; operator tokens are accepted from any client. Set it to the client ids an operator signs in with, the maestro console\'s among them');
   return true;
 }
 

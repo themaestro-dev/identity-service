@@ -123,7 +123,7 @@ of client ids, comma-separated, and a person's token is an operator's only when 
 issued to — is one of them.
 
 ```
-ADMIN_OPERATOR_CLIENTS=identity-console          # the bundled admin console's client id, as shipped
+ADMIN_OPERATOR_CLIENTS=maestro-web               # the client the tenant's maestro console signs people in with
 ```
 
 Every console an operator uses must be named: add each one's client id, comma-separated.
@@ -131,9 +131,8 @@ Every console an operator uses must be named: add each one's client id, comma-se
 **Set it.** Unset, operator tokens are accepted from any client, and the service says so in its log once at
 start.
 
-- **List every client an operator really uses**, the admin console's among them (its
-  `NEXT_PUBLIC_IDENTITY_SERVICE_CLIENT_ID`), and any other console that calls `/admin/v1` with the
-  operator's own token. A client left out is refused `403`, and the refusal is in the audit log
+- **List every client an operator really uses**: the maestro console's, and that of any other console that
+  calls `/admin/v1` with the operator's own token. A client left out is refused `403`, and the refusal is in the audit log
   (`operator.refused`, with the client).
 - **Do not list a client an agent holds tokens of** (a CLI's, an MCP client's, a connector's): that hands the
   operator's authority to the agent. An agent acts with a machine credential of its own that holds an admin scope.
@@ -318,7 +317,7 @@ If `iss` / `aud` / the JWKS URL do not line up exactly, maestro rejects the toke
 ### Federated users are provisioned on first login (RQ-0011)
 
 The first time a person completes Google login, identity-service **just-in-time provisions** them as a
-manageable user record (visible in the console / `/admin/v1`, assignable a role, disable-able) and links
+manageable user record (visible on the maestro console's Identity pages and `/admin/v1`, assignable a role, disable-able) and links
 the Google identity to it — no pre-registration needed. Subsequent logins reuse that record. If a user
 with the **same email already exists** in the deployment (e.g. a local-password account), the Google
 identity is linked onto it **only when Google reports the email verified**; an unverified-email collision
@@ -416,7 +415,7 @@ anyone may register), `invite` (a valid operator-issued invite code is required)
 creation only).
 
 On an `invite` deployment, operators mint codes on the management plane — `POST /admin/v1/invites` (or the
-`create_invite` MCP tool / the console) — and send them out-of-band (email, chat); **no mail provider is
+`create_invite` MCP tool / the maestro console's Identity pages) — and send them out-of-band (email, chat); **no mail provider is
 needed**. An invite now **requires a target `applicationId`** and may carry `roles` from that application's
 catalogue (ADR-0019 / ADR-0020): redeeming it provisions the user **and** creates the `active` assignment,
 landing the invitee directly into one application with the intended roles. A code can also be email-bound, allow multiple uses
@@ -440,7 +439,7 @@ not deployment-wide: the flat `user.roles` is **removed**. Two objects replace i
 
 - **Role catalogue** — the set of roles that exist *for one application*, declared on the **application** as
   `roles: [{ key, name?, description? }]` (owned by the application since ADR-0020, not by any credential).
-  `key` is the stable token value; `name`/`description` are for the console. Seed-bootstrapped **and**
+  `key` is the stable token value; `name`/`description` are for the person reading the catalogue. Seed-bootstrapped **and**
   runtime-editable (`GET/PUT /admin/v1/applications/{id}/roles`).
 - **Assignment** — a user↔application entitlement (`assignments`), one per `{user, application}`, carrying the
   app-scoped `roles` (a subset of that application's catalogue) and a `status` (`active` | `suspended`). A user
@@ -542,9 +541,9 @@ user by that email has a different id, or if the id belongs to someone else. `np
 --include-users` emits each user's `id`, so a dump of the old realm is a seed for the new one. Without
 `id:` the id is minted, as before.
 
-**Operator safeguard:** the bootstrap operator (`admin@identity-service.fps4.nl`) is always seeded with an
-`identity-console` / `platform_admin` assignment, so the console can never be accidentally locked out under
-global enforcement.
+**Operator safeguard:** the realm's seed gives its bootstrap operator an assignment carrying `platform_admin` on
+the application whose console they sign in to (in a tenant, `maestro`), and every run of the seed puts it back, so
+the operator is never accidentally locked out under global enforcement.
 
 Re-running upserts applications (and their catalogues) and their credentials' **structure**, and **leaves
 existing users untouched** (use `npm run manage-users set-password` to change a password). It also leaves

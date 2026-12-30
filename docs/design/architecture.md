@@ -1,6 +1,6 @@
 ---
 title: Architecture
-summary: How identity-service is built — the service, SDK, React widget, and admin console; the token-issuance flow; the deployment/application model; and the authenticated management plane.
+summary: How identity-service is built — an API-only service run once per tenant and its headless SDK; the token-issuance flow; the deployment/application model; and the authenticated management plane.
 status: current
 last_updated: 2026-12-30
 owners: [architect]
@@ -12,19 +12,25 @@ related:
   - docs/design/decisions/0022-maestro-principal-ids-and-lifecycle-events.md
   - docs/design/decisions/0020-application-aggregate.md
   - docs/design/decisions/0007-management-api-mcp-and-standalone-identity-service.md
+  - docs/design/decisions/0026-api-only-no-console-no-ui-package.md
 ---
 
 # Architecture
 
 The **identity-service** platform separates authentication responsibilities into a configurable service and lightweight clients so that multiple products can authenticate users and devices in a consistent way. A deployment is one realm with a single shared user pool; users are deployment-scoped and shared across every application (instance-wide SSO — [ADR-0018](decisions/0018-collapse-tenant-into-deployment.md)). The first-class per-consumer object is the **Application** (a product): it owns a `name`, a default `audience`, and a **role catalogue**, and it is the thing users are assigned to. OAuth clients are **credentials** *under* an application (a web-login credential, a machine/runtime credential, …), each carrying its own `applicationId` ([ADR-0020](decisions/0020-application-aggregate.md)). Layered on the shared pool, a user must hold an active **assignment** to an application to be issued a token for it, and the token's `roles` come from that assignment ([ADR-0019](decisions/0019-application-assignments-and-app-roles.md)).
 
+identity-service is **API-only** and **run once per tenant** ([ADR-0026](decisions/0026-api-only-no-console-no-ui-package.md),
+maestro's [ADR-0088](https://maestro.fps4.nl/artifacts/art-rbf9w14sg6)): each tenant runs its own instance, the
+tenant's realm, and one instance never serves several tenants. It has no console; the only pages a person sees are
+the two the protocol needs, sign-in and set-password. The realm's **operator** works in the tenant's maestro
+console (the **Identity** pages), and a **product registers** by a change to the tenant's seed (its application and
+clients), which the tenant's deploy applies.
+
 ## Components
 
 - **Service (`service/`)** – Node.js + Express API hosting OAuth 2.0, legacy session endpoints, and the authenticated `/admin/v1` management plane. It authenticates OAuth clients, persists users, sessions, and token metadata in one DynamoDB table ([ADR-0023](decisions/0023-the-store-is-dynamodb.md)), manages RSA signing keys, issues JWT access tokens for downstream services, and records every management mutation to an append-only audit log.
 - **MCP server (`service/src/mcp/`)** – A stdio JSON-RPC server (`npm run mcp`) exposing the management operations as agent tools. A thin protocol adapter over the **same** service layer and the **same** admin-auth + audit path as the HTTP admin API — one authorization model, one audit trail, two transports (ADR-0007).
 - **SDK (`sdk/`)** – Headless TypeScript client wrapping the HTTP surface: the OAuth client-credentials helper, the Google login helpers, and the local register/login helpers. No UI; safe server-side.
-- **React (`react/`)** – Optional, opt-in package (`@themaestro-dev/identity-service-react`) shipping a drop-in `<Login/>` for the local IdP. Separate package so server-side consumers never pull in React.
-- **Console (`console/`)** – Optional operator admin console (`@fps4/identity-service-console`, Next.js). A thin **server-side** client over `/admin/v1` — dashboards plus application/credential/user/key management (the top level is **Applications**, each with its credentials, role catalogue, and members). Holds no DB credentials and never exposes the admin token to the browser (ADR-0007). Distinct from the consumer-facing `<Login/>`.
 - **Docs (`docs/`)** – Architecture, API, and configuration references to help consumers integrate quickly.
 
 ## High-Level Flow
@@ -47,15 +53,16 @@ flowchart LR
     subgraph mgmt["Management plane (ADR-0007)"]
         api["/admin/v1 (HTTP)"]
         mcp["MCP server"]
-        console["Admin console (Next.js)"]
     end
+    console["Tenant's maestro console<br/>(Identity pages)"]
 
     client -->|"POST /oauth2/token"| svc
     svc -->|"Bearer token"| client
     svc --> db
     admin -->|"admin-scoped token"| api
     admin -->|"MCP tools"| mcp
-    console -->|"server-side"| api
+    admin -->|"signs in"| console
+    console -->|"operator's own token"| api
     mgmt --> svc
 ```
 
@@ -73,7 +80,7 @@ flowchart LR
 
 - Layered on the shared user pool, a **user↔application assignment** governs entitlement: an `assignments` document (one per `{userId, applicationId}` pair) records the app-scoped `roles` granted to that user and a `status` (`active` | `suspended`). This does **not** reintroduce Tenant — the realm and user pool stay single and shared.
 - **Issuance is gated, globally.** For every user grant (`password`, `authorization_code`, and `refresh_token`), after the user authenticates the issuance gate resolves the **credential → its application**, then requires an `active` assignment for `(user, application)`; otherwise the request fails `access_denied` ("user is not assigned to this application"). A user assigned to an application may log in through **any** of its user-login credentials. Refresh re-reads the assignment, so revoking or suspending it kills further tokens — the same guarantee `assertUserActive` gives for disabled users. Client-credentials (machine) tokens are **unaffected** — they have no user, so assignments do not apply.
-- The token's **`aud`** is `credential.audience ?? application.audience` — inherited from the application, with the per-credential override taking precedence. Its **`roles` claim is app-scoped**, sourced from `assignment.roles` (a subset of the application's catalogue), not from a deployment-wide `user.roles` — that field is **removed** (ADR-0019 reworks ADR-0010's global operator role: `platform_admin` is now a role in the `identity-console` **application's** catalogue, held via an assignment, and `ADMIN_OPERATOR_ROLES` still maps it to admin authority).
+- The token's **`aud`** is `credential.audience ?? application.audience` — inherited from the application, with the per-credential override taking precedence. Its **`roles` claim is app-scoped**, sourced from `assignment.roles` (a subset of the application's catalogue), not from a deployment-wide `user.roles` — that field is **removed** (ADR-0019 reworks ADR-0010's global operator role: `platform_admin` is now a role in the catalogue of the **application** whose console the operator signs in to — in a tenant, `maestro` — held via an assignment, and `ADMIN_OPERATOR_ROLES` still maps it to admin authority).
 - Assignments are created by operators on the management plane, or by **invites** — an invite now pins a target `applicationId` + `roles`, so redeeming it provisions the user **and** the assignment in one step (ADR-0019 reworks ADR-0013).
 
 ## Deployment
@@ -104,12 +111,13 @@ flowchart LR
 
 Day-2 operations — registering or rotating a client, creating/locking a user,
 rotating a signing key — run on an authenticated management plane mounted at `/admin/v1` (toggleable;
-network-restricted, kept off the public token-issuance surface by default). Three faces sit on **one**
+network-restricted, kept off the public token-issuance surface by default). Two faces sit on **one**
 service layer (`service/src/services/admin.ts`):
 
-- **HTTP admin API** (`service/src/routes/admin-routes.ts`) — idempotent, audited endpoints for **applications** (their role catalogues, members, and credentials), **credentials** (`clients`, each under an `applicationId`), users, **assignments** (assign/update/revoke a user↔app entitlement, keyed on `applicationId`), keys, plus aggregate `stats` and an `audit` query (feeds the console dashboards).
+- **HTTP admin API** (`service/src/routes/admin-routes.ts`) — idempotent, audited endpoints for **applications** (their role catalogues, members, and credentials), **credentials** (`clients`, each under an `applicationId`), users, **assignments** (assign/update/revoke a user↔app entitlement, keyed on `applicationId`), keys, plus aggregate `stats` and an `audit` query.
 - **MCP server** (`service/src/mcp/server.ts`) — the same operations as agent tools over stdio JSON-RPC.
-- **Admin console** (`console/`) — a thin server-side Next.js client over the HTTP API.
+
+The operator's screens are not here: the tenant's maestro console calls the HTTP API with the operator's own token.
 
 A person can act on the plane too, as an **operator** (ADR-0010): their user token's `roles` holds an operator
 role (`ADMIN_OPERATOR_ROLES`). **`ADMIN_OPERATOR_CLIENTS`** adds which clients that authority is honoured
@@ -117,7 +125,7 @@ from (maestro ADR-0088 §2): set, the token's `azp` must be one of them, else th
 every face of the plane and the refusal is written to the audit log. The reason is that a role comes from each
 application's own catalogue (ADR-0019) while the plane is the whole realm's: without the list, any
 product that names a role `platform_admin`, or a person's assistant through a client of its own, would act as
-the realm's operator. The list is also what lets a product's console carry the operator's own token here. It
+the realm's operator. The list is also what lets the maestro console carry the operator's own token here. It
 is empty by default, which keeps the earlier behaviour and is said in the log at start; a deployment should
 set it ([deployment configuration](../guides/tenant-config.md#naming-the-clients-an-operator-signs-in-with)).
 
