@@ -35,7 +35,7 @@ composes the module, the issuer, secrets, seeding and backups. The short form:
   bundle. The tenant's pipeline builds them at the tag it deploys.
 - **`environment`** is every non-secret variable in [`service/.env.example`](../../service/.env.example)
   (the module sets `TABLE_NAME` itself); **`secrets`** maps `OAUTH_KEY_PASSPHRASE`, `AUTH_JWT_SECRET`,
-  `IDENTITY_ADMIN_CLIENT_SECRET` and, when Google federates, `GOOGLE_CLIENT_SECRET` to Secrets Manager
+  `IDENTITY_ADMIN_CLIENT_SECRET` and, when Google federates, `GOOGLE_CLIENT_SECRET` (and `GOOGLE_SECOND_CLIENT_SECRET`) to Secrets Manager
   ARNs. Their values land on the function and in the state — the state bucket protects them (ADR-0017);
   reading them at boot through the Secrets Lambda extension is the follow-up.
 - **The table** is the module's (`terraform/table.tf`): on-demand, point-in-time recovery, TTL, encrypted,

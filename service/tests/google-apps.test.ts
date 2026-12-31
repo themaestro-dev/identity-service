@@ -28,7 +28,7 @@ vi.mock('../src/utils/key-store.js', () => ({
 
 import { CONFIG } from '../src/config.js';
 import { createOAuthServer } from '../src/oauth/server.js';
-import { assertSecondGoogleApp, googleAppOf } from '../src/oauth/google-apps.js';
+import { assertSecondGoogleApp, googleAppOf, warnUnknownSecondAppClients } from '../src/oauth/google-apps.js';
 import { fixtures } from './helpers/fixtures.js';
 import { testStore, LOCAL_ENDPOINT, type TestStore } from './helpers/store.js';
 
@@ -123,6 +123,21 @@ describe('the Google app of a client', () => {
     expect(at.searchParams.get('client_id')).toBe('second-app');
     expect((await back(at)).searchParams.get('code')).toBeTruthy();
     expect(exchanges).toEqual([{ client: 'second-app', ok: true }]);
+  });
+
+  it('AC-1: on the page with both ways, the Google button goes to the second app', async () => {
+    Object.assign(config.google, { federatedClients: ['other-web'], offerBothClients: ['app-web'] });
+    const started = await oauth.startAuthorization({ clientId: 'app-web', redirectUri: REDIRECT, codeChallenge: CHALLENGE, codeChallengeMethod: 'S256' });
+    if (started.mode !== 'login') throw new Error('expected the page');
+    const at = new URL(started.googleUrl!);
+    expect(at.searchParams.get('client_id')).toBe('second-app');
+    expect((await back(at)).searchParams.get('code')).toBeTruthy();
+  });
+
+  it('names a client that is not registered, and only that one', async () => {
+    const warn = vi.fn();
+    await warnUnknownSecondAppClients(db.store, ['app-web', 'app-wbe'], { warn } as any);
+    expect(warn.mock.calls.map(([fields]) => fields)).toEqual([{ clientId: 'app-wbe' }]);
   });
 
   it('AC-2: another client goes to the first app, also after the second was used', async () => {

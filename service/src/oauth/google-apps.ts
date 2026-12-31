@@ -4,6 +4,8 @@
  * endpoints and the address Google sends the browser back to are the deployment's, the same for both.
  */
 import { CONFIG } from '../config.js';
+import type { Store } from '../db/index.js';
+import type { Logger } from '../utils/logger.js';
 import type { GoogleConfig } from './google.js';
 
 type GoogleSettings = typeof CONFIG.google;
@@ -34,5 +36,12 @@ export function assertSecondGoogleApp(google: GoogleSettings = CONFIG.google): v
   ].filter(Boolean);
   if (missing.length > 0) {
     throw new Error(`A second Google app is configured without ${missing.join(', ')}. Set all of it, or none.`);
+  }
+}
+
+/** Say which clients named for the second app are not registered: a mistyped one goes on using the first. */
+export async function warnUnknownSecondAppClients(store: Store, clientIds: readonly string[], logger?: Pick<Logger, 'warn'>): Promise<void> {
+  for (const id of clientIds) {
+    if (!(await store.clients.get(id))) logger?.warn({ clientId: id }, 'GOOGLE_SECOND_APP_CLIENTS names a client that is not registered');
   }
 }

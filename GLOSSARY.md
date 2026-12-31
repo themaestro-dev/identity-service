@@ -3,7 +3,7 @@
 Terms where identity-service's business language and code diverge, or that a consumer must get right.
 
 - **Deployment / realm** — one running instance of identity-service (fps4's on AWS, a laptop's compose stack, …): its own DynamoDB table, active
-  signing key, issuer origin, Google app, and a single shared user pool. The deployment *is* the tenancy
+  signing key, issuer origin, Google app (or two), and a single shared user pool. The deployment *is* the tenancy
   boundary — there is **no** `Tenant` entity or `tenants` collection (removed in
   [ADR-0018](docs/design/decisions/0018-collapse-tenant-into-deployment.md)). Realm-wide config is
   deployment env (`CORS_ORIGINS`, `AUTH_REGISTRATION_MODE`, `AUTH_LOCAL_IDP_ENABLED`, `AUTH_ALLOWED_ROLES`,
