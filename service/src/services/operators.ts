@@ -12,6 +12,7 @@
  * A lockout for failed sign-ins ends by itself and counts against nobody.
  */
 import { CONFIG } from '../config.js';
+import { googleAppOf } from '../oauth/google-apps.js';
 import type { Store } from '../db/index.js';
 import type { AssignmentDocument, OAuthClientDocument, UserDocument } from '../models/index.js';
 
@@ -22,8 +23,8 @@ export const OPERATOR_GUARD = 'operator-guard';
 
 /** Whether this client's browser sign-in goes to Google rather than this service's own form (ADR-0025). */
 function goesToGoogle(clientId: string): boolean {
-  const { clientId: appId, clientSecret, redirectUri, federatedClients } = CONFIG.google;
-  return Boolean(appId && clientSecret && redirectUri) && (federatedClients.length === 0 || federatedClients.includes(clientId));
+  const { federatedClients } = CONFIG.google;
+  return googleAppOf(clientId) !== null && (federatedClients.length === 0 || federatedClients.includes(clientId));
 }
 
 /** Whether the person has what this client's sign-in asks for. */

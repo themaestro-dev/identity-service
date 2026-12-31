@@ -2,7 +2,7 @@
 title: "0025: Google can federate one client at a time"
 summary: "A deployment's Google app moved every authorization-code client at once. GOOGLE_FEDERATED_CLIENTS names the ones that move, so one application can require Google without changing how another's people sign in."
 status: accepted
-last_updated: 2026-12-30
+last_updated: 2027-01-01
 date: 2026-11-05
 related:
   - ./0012-federated-identity-and-account-linking.md
@@ -42,3 +42,9 @@ account with the same address without checking that the account's own address wa
 keeps its password. Where someone else registered that address first (under registration `open`, or `invite`
 with an invite not bound to an address), they and the person now share one subject.
 
+## Note, 2027-01-01: a second Google app
+
+The first consequence, that the Google app stays one per deployment, holds unless the deployment names a second
+(`GOOGLE_SECOND_CLIENT_ID`, its secret and `GOOGLE_SECOND_APP_CLIENTS`; maestro US-0596, `art-5ynk66qv5m`). The app's
+name and its publishing status are Google's per app, so an application open to new people needs its own. The two
+lists above still say which clients go to Google.

@@ -375,6 +375,26 @@ client without it stops the start-up. A list in the environment, not the seed, l
 The seed is not held to what the admin API refuses: a file that sets `accountSubject: false` on the application,
 or moves a listed client to an application without it, is written, and the **next start fails**.
 
+### A Google app of its own
+
+Google shows a person the name of the app they sign in to, and lets in only its listed test users until that app
+is published. An application that needs its own name there, or is open to new people while another is not, gets a
+second Google app:
+
+```bash
+GOOGLE_SECOND_CLIENT_ID=…
+GOOGLE_SECOND_APP_CLIENTS=demo-web,demo-assistant
+# and GOOGLE_SECOND_CLIENT_SECRET, a secret
+```
+
+- Register the same redirect URI on it as on the first (`GOOGLE_REDIRECT_URI`).
+- Set all three, or none: the service does not start with a part of them.
+- It decides which app, not whether: the clients are still named in `GOOGLE_AND_PASSWORD_CLIENTS` or
+  `GOOGLE_FEDERATED_CLIENTS`.
+- Name every client of the application, so its people see one name.
+- A Google person has the same id at both apps, so moving a client changes nobody's account or subject. A sign-in
+  under way while the setting changes is refused, and works when started again.
+
 ### The language of the sign-in page
 
 An application may set `language: nl` (seed, `POST /admin/v1/applications`, or

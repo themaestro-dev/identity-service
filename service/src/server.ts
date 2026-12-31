@@ -21,6 +21,7 @@ import { warnIfAnyClientMayOperate } from './core/admin-auth.js';
 import passwordRoutes from './routes/password-routes.js';
 import { buildCorsOptions, corsErrorHandler, selfOrigins, isBrowserSameOriginRequest } from './utils/cors.js';
 import { listPublicKeys, ensureActiveSigningKey } from './utils/key-store.js';
+import { assertSecondGoogleApp } from './oauth/google-apps.js';
 import { createMcpRouter, protectedResourceMetadata } from './mcp/http-transport.js';
 import { openIdConfiguration, authorizationServerMetadata } from './oauth/discovery.js';
 
@@ -60,6 +61,7 @@ async function bootstrap() {
   // rollup on demand; nothing is pushed anywhere.
   app.use(metricsRecorder.middleware);
 
+  assertSecondGoogleApp();
   // The table must answer before the server listens: a wrong name or an unreachable endpoint fails the
   // start, not the first request (and the bundle smoke reads this failure as the database step).
   await connectStore();
