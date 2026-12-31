@@ -35,7 +35,7 @@ composes the module, the issuer, secrets, seeding and backups. The short form:
   bundle. The tenant's pipeline builds them at the tag it deploys.
 - **`environment`** is every non-secret variable in [`service/.env.example`](../../service/.env.example)
   (the module sets `TABLE_NAME` itself); **`secrets`** maps `OAUTH_KEY_PASSPHRASE`, `AUTH_JWT_SECRET`,
-  `IDENTITY_ADMIN_CLIENT_SECRET` and, when Google federates, `GOOGLE_CLIENT_SECRET` to Secrets Manager
+  `IDENTITY_ADMIN_CLIENT_SECRET` and, when Google federates, `GOOGLE_CLIENT_SECRET` (and `GOOGLE_SECOND_CLIENT_SECRET`) to Secrets Manager
   ARNs. Their values land on the function and in the state — the state bucket protects them (ADR-0017);
   reading them at boot through the Secrets Lambda extension is the follow-up.
 - **The table** is the module's (`terraform/table.tf`): on-demand, point-in-time recovery, TTL, encrypted,
@@ -72,7 +72,8 @@ whoever holds a role that may write it (below).
 - A **public HTTPS issuer**: the module's domain (or its default endpoint). HTTPS is required for any
   consumer's verifier configuration (issuer + JWKS URL), and for Google's OAuth redirect URI when the
   deployment federates.
-- `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` — the Google OIDC app (one per deployment).
+- `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` — the Google OIDC app (one per deployment, and a second for
+  the clients that need their own: `GOOGLE_SECOND_…`, below).
   **Optional.** With no Google app configured, the browser login leg at `/oauth2/authorize` is served by
   this service's own local-credential IdP (RQ-0002) instead of redirecting to Google; setting these
   switches the same endpoint over to federation. A deployment needs one or the other — no Google app
@@ -87,6 +88,10 @@ whoever holds a role that may write it (below).
   client named here gets both whatever `GOOGLE_FEDERATED_CLIENTS` says of it. Its application must have
   `accountSubject` set **first**, or the service does not start and names the client. Without a Google app it
   gets the form alone; with the local IdP off it is served as a client not named here.
+- `GOOGLE_SECOND_CLIENT_ID` / `GOOGLE_SECOND_CLIENT_SECRET` / `GOOGLE_SECOND_APP_CLIENTS` — **optional**, a second
+  Google app and the comma-separated client ids whose people it signs in
+  ([tenant config](tenant-config.md#a-google-app-of-its-own)). All three or none, or the service does not start
+  and says what is missing. Which clients go to Google at all stays with the two lists above.
 - `PUBLIC_PAGES_BASE_URL` — **optional**, the origin the sign-in page is advertised on when that is not the
   issuer's host. Route `GET /oauth2/authorize` and `POST /oauth2/authorize/login` on it to the service
   ([deployment configuration](tenant-config.md#the-sign-in-page-on-a-domain-of-its-own)). Unset: the issuer.

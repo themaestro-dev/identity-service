@@ -31,6 +31,7 @@ import { verifySecret, sha256Hex, sessionHandle } from '../utils/hash.js';
 import { getActiveKeyPair } from '../utils/key-store.js';
 import { verifyPkceS256 } from './pkce.js';
 import { createGoogleIdp, type GoogleIdp } from './google.js';
+import { googleAppOf } from './google-apps.js';
 import { countFailedPassword } from '../services/lockout.js';
 import type { OAuthClientDocument } from '../models/oauth-client.js';
 import type { UserDocument } from '../models/user.js';
@@ -53,19 +54,22 @@ function randomToken(): string {
 export function createOAuthServer(deps: OAuthServerDependencies) {
   const nowFn = deps.now ?? (() => new Date());
   const { store } = deps;
-  // Built lazily so client-credentials-only deployments (no Google config) never construct it.
-  let googleIdpInstance: GoogleIdp | undefined = deps.googleIdp;
-  const isGoogleConfigured = (): boolean =>
-    Boolean(googleIdpInstance) ||
-    Boolean(CONFIG.google.clientId && CONFIG.google.clientSecret && CONFIG.google.redirectUri);
-  const getGoogleIdp = (): GoogleIdp => {
-    if (!googleIdpInstance) {
-      if (!isGoogleConfigured()) {
-        throw new InvalidRequestError('Google login is not configured on this service');
-      }
-      googleIdpInstance = createGoogleIdp(CONFIG.google);
+  // Built lazily so client-credentials-only deployments (no Google config) never construct one. One for each
+  // Google app, since an app's id and secret are what an exchange and a verification are made with.
+  const googleIdps = new Map<string, GoogleIdp>();
+  const isGoogleConfigured = (clientId: string): boolean => Boolean(deps.googleIdp) || googleAppOf(clientId) !== null;
+  const getGoogleIdp = (clientId: string): GoogleIdp => {
+    if (deps.googleIdp) return deps.googleIdp;
+    const app = googleAppOf(clientId);
+    if (!app) {
+      throw new InvalidRequestError('Google login is not configured on this service');
     }
-    return googleIdpInstance;
+    let idp = googleIdps.get(app.clientId);
+    if (!idp) {
+      idp = createGoogleIdp(app);
+      googleIdps.set(app.clientId, idp);
+    }
+    return idp;
   };
 
   // A first sign-in at an application with a sign-up policy (maestro ADR-0101).
@@ -281,8 +285,8 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
   }
 
   /** Where the browser is sent to sign in with Google for one login. */
-  const googleAuthorizeUrl = (record: { googleState: string; nonce: string }): string =>
-    getGoogleIdp().buildAuthorizationUrl({ state: record.googleState, nonce: record.nonce, scope: GOOGLE_SCOPE });
+  const googleAuthorizeUrl = (record: { clientId: string; googleState: string; nonce: string }): string =>
+    getGoogleIdp(record.clientId).buildAuthorizationUrl({ state: record.googleState, nonce: record.nonce, scope: GOOGLE_SCOPE });
 
   async function startAuthorization(input: StartAuthorizationInput): Promise<StartAuthorizationResult> {
     if ((input.codeChallengeMethod ?? 'S256') !== 'S256') {
@@ -302,7 +306,7 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
     // (RQ-0002) — so an install with no external IdP is still able to log a human in, rather than
     // failing the browser leg outright. A client with neither genuinely cannot serve an interactive
     // login, and says so. A client named to offer both gets a page with Google and the form (below).
-    const federated = isGoogleConfigured() && (CONFIG.google.federatedClients.length === 0 || CONFIG.google.federatedClients.includes(client._id));
+    const federated = isGoogleConfigured(client._id) && (CONFIG.google.federatedClients.length === 0 || CONFIG.google.federatedClients.includes(client._id));
     let idpKind: 'google' | 'local' | 'both' = federated ? 'google' : 'local';
     if (idpKind === 'local' && !CONFIG.auth.localIdpEnabled) {
       throw new InvalidRequestError('No interactive login is configured on this service');
@@ -320,7 +324,7 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
     // Both ways on one page (maestro ADR-0101 §8): a client named for it, with Google and the local IdP
     // there, of an application that gives a person one subject whichever they take. The start-up check
     // refuses a listed client without that; one registered or changed since is served as if not listed.
-    if (CONFIG.google.offerBothClients.includes(client._id) && isGoogleConfigured() && CONFIG.auth.localIdpEnabled) {
+    if (CONFIG.google.offerBothClients.includes(client._id) && isGoogleConfigured(client._id) && CONFIG.auth.localIdpEnabled) {
       if (application.accountSubject) idpKind = 'both';
       else deps.logger?.warn?.({ clientId: client._id }, 'client is named to offer both ways, but its application does not ask for the account id as subject');
     }
@@ -356,11 +360,11 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
 
     deps.logger?.info?.({ clientId: client._id, idp: idpKind }, 'started user authorization');
     if (idpKind === 'google') {
-      return { mode: 'redirect', redirectTo: googleAuthorizeUrl({ googleState, nonce }) };
+      return { mode: 'redirect', redirectTo: googleAuthorizeUrl({ clientId: client._id, googleState, nonce }) };
     }
     return {
       mode: 'login', loginToken: loginToken as string, clientName: client.name, redirectUri: input.redirectUri, application,
-      ...(idpKind === 'both' ? { googleUrl: googleAuthorizeUrl({ googleState, nonce }) } : {})
+      ...(idpKind === 'both' ? { googleUrl: googleAuthorizeUrl({ clientId: client._id, googleState, nonce }) } : {})
     };
   }
 
@@ -441,8 +445,6 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
     if (!input.state || !input.code) {
       throw new AccessDeniedError('Missing code or state on callback');
     }
-    const idp = getGoogleIdp();
-
     const found = await store.authorizations.getByState(input.state);
     const record = found && found.status === 'pending' ? found : null;
     // No trusted redirect target without a matching, unexpired record — deny outright.
@@ -462,6 +464,8 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
     };
 
     try {
+      // The app this client's people are sent to: a code or a token of another is refused.
+      const idp = getGoogleIdp(record.clientId);
       const { idToken } = await idp.exchangeCode(input.code);
       const identity = await idp.verifyIdToken(idToken, { nonce: record.nonce });
 

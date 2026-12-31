@@ -21,6 +21,7 @@ import { warnIfAnyClientMayOperate } from './core/admin-auth.js';
 import passwordRoutes from './routes/password-routes.js';
 import { buildCorsOptions, corsErrorHandler, selfOrigins, isBrowserSameOriginRequest } from './utils/cors.js';
 import { listPublicKeys, ensureActiveSigningKey } from './utils/key-store.js';
+import { assertSecondGoogleApp, warnUnknownSecondAppClients } from './oauth/google-apps.js';
 import { createMcpRouter, protectedResourceMetadata } from './mcp/http-transport.js';
 import { openIdConfiguration, authorizationServerMetadata } from './oauth/discovery.js';
 
@@ -60,11 +61,13 @@ async function bootstrap() {
   // rollup on demand; nothing is pushed anywhere.
   app.use(metricsRecorder.middleware);
 
+  assertSecondGoogleApp();
   // The table must answer before the server listens: a wrong name or an unreachable endpoint fails the
   // start, not the first request (and the bundle smoke reads this failure as the database step).
   await connectStore();
   // A client that offers both Google and a password needs one subject per person (maestro ADR-0101 §8).
   await assertBothWaysClients(store, CONFIG.google.offerBothClients, logger);
+  await warnUnknownSecondAppClients(store, CONFIG.google.second.clients, logger);
 
   app.get('/health', (_req, res) => {
     res.json({ status: 'ok', uptime: process.uptime() });

@@ -46,7 +46,8 @@ variable "environment" {
     docs/guides/deployment.md says which a deployment must set). Typically:
     AUTH_JWT_AUDIENCE, CORS_ORIGINS, AUTH_REGISTRATION_MODE, AUTH_LOCAL_IDP_ENABLED,
     ADMIN_OPERATOR_ROLES, ADMIN_OPERATOR_CLIENTS (the client id(s) an operator signs in with; set it),
-    GOOGLE_CLIENT_ID, GOOGLE_FEDERATED_CLIENTS, GOOGLE_AND_PASSWORD_CLIENTS, LOG_LEVEL, the OAUTH_* limits, PUBLIC_PAGES_BASE_URL
+    GOOGLE_CLIENT_ID, GOOGLE_FEDERATED_CLIENTS, GOOGLE_AND_PASSWORD_CLIENTS, GOOGLE_SECOND_CLIENT_ID and
+    GOOGLE_SECOND_APP_CLIENTS (a second Google app and the clients it serves), LOG_LEVEL, the OAUTH_* limits, PUBLIC_PAGES_BASE_URL
     (the origin the sign-in page is advertised on, when not the issuer's; the root routes the two
     authorize routes there to this service), REALM_DISPLAY_NAME, REALM_ACCENT and REALM_LOGO_SVG (the
     realm's look on the sign-in pages; all variables together are at most 4 KB), REALM_TIME_ZONE (the
@@ -71,7 +72,7 @@ variable "secrets" {
   description = <<-EOT
     Environment variable → Secrets Manager secret ARN, read at plan time and set on the service
     function: AUTH_JWT_SECRET, OAUTH_KEY_PASSPHRASE, IDENTITY_ADMIN_CLIENT_SECRET and, when Google
-    federates the login, GOOGLE_CLIENT_SECRET. No database credential: the table is a grant (ADR-0023).
+    federates the login, GOOGLE_CLIENT_SECRET (and GOOGLE_SECOND_CLIENT_SECRET, of a second app). No database credential: the table is a grant (ADR-0023).
     The value lands in the state and in the function's configuration, as a secret in any Lambda
     environment does — the state bucket is what protects it (ADR-0017). Reading at boot through the
     Parameters and Secrets Lambda extension is the follow-up, once the service reads its configuration

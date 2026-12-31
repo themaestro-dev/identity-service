@@ -45,7 +45,7 @@ What used to live on a per-tenant `oauth` block is now deployment configuration.
 | --- | --- | --- |
 | `allowedOrigins` | `CORS_ORIGINS` | Comma-separated allow-list of browser origins; a single, deployment-wide list. List the **consumers**: the service's own origins (`AUTH_JWT_ISSUER`, `MCP_RESOURCE_URL`) are always allowed, so the first-party login form's same-origin POST works whatever this is set to. |
 | `oauth.registration` (`open`\|`invite`\|`closed`) | `AUTH_REGISTRATION_MODE` | Default `open`. Governs self-registration (see [Registration & invites](#registration-policy--invites)). |
-| `oauth.idp.provider` (`google`\|`local`) | `AUTH_LOCAL_IDP_ENABLED` + the Google app env | Local IdP is on by default; set `AUTH_LOCAL_IDP_ENABLED=false` to disable it. One Google app per deployment (`GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`/`GOOGLE_REDIRECT_URI`), and configuring it is what makes `/oauth2/authorize` federate — with no Google app that endpoint serves this service's own login form instead. Turning both off leaves no interactive login. |
+| `oauth.idp.provider` (`google`\|`local`) | `AUTH_LOCAL_IDP_ENABLED` + the Google app env | Local IdP is on by default; set `AUTH_LOCAL_IDP_ENABLED=false` to disable it. One Google app per deployment (`GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`/`GOOGLE_REDIRECT_URI`), or [two](#a-google-app-of-its-own), and configuring it is what makes `/oauth2/authorize` federate — with no Google app that endpoint serves this service's own login form instead. Turning both off leaves no interactive login. |
 | `oauth.allowedRoles` | `AUTH_ALLOWED_ROLES` | Legacy deployment-wide role vocabulary. Superseded by per-application **role catalogues** under [ADR-0019](../design/decisions/0019-application-assignments-and-app-roles.md) — the app's catalogue is now the vocabulary an assignment draws from (see [Application role catalogues & assignments](#application-role-catalogues--assignments-adr-0019)). |
 | `oauth.limits.tokensPerMinute` | `OAUTH_MAX_TOKENS_PER_MINUTE` | Deployment-wide access-token rate limit (default 200/min). |
 | `oauth.limits.refreshTokens` | `OAUTH_MAX_REFRESH_TOKENS` | Deployment-wide refresh-token budget (default 10000). |
@@ -56,7 +56,8 @@ What used to live on a per-tenant `oauth` block is now deployment configuration.
 | — (new) | `REALM_TIME_ZONE` | The IANA time zone (e.g. `Europe/Amsterdam`) a [sign-up policy](#sign-up-by-policy)'s week begins in, on Monday 00:00, and whose days its refusals are counted by. Default `UTC`; a name nobody knows stops the start. |
 | — (new) | `PRINCIPAL_EMAIL_AUDIENCE` | The audience a token must carry to read `GET /principals/{prn}/email`; default `<AUTH_JWT_ISSUER>/principals`. A token of any other audience is refused `403`. |
 
-The Google app credentials and the issuer are service-level, **never** per-consumer:
+The Google app credentials and the issuer are service-level, in the environment and **never** on a client or an
+application (a [second Google app](#a-google-app-of-its-own) names the clients it serves there too):
 
 ```
 GOOGLE_CLIENT_ID=...           # from Google Cloud Console
@@ -374,6 +375,27 @@ client without it stops the start-up. A list in the environment, not the seed, l
 
 The seed is not held to what the admin API refuses: a file that sets `accountSubject: false` on the application,
 or moves a listed client to an application without it, is written, and the **next start fails**.
+
+### A Google app of its own
+
+Google shows a person the name of the app they sign in to, and lets in only its listed test users until that app
+is published. An application that needs its own name there, or is open to new people while another is not, gets a
+second Google app:
+
+```bash
+GOOGLE_SECOND_CLIENT_ID=…
+GOOGLE_SECOND_APP_CLIENTS=demo-web,demo-assistant
+# and GOOGLE_SECOND_CLIENT_SECRET, a secret
+```
+
+- Register the same redirect URI on it as on the first (`GOOGLE_REDIRECT_URI`).
+- Set all three, or none: the service does not start with a part of them.
+- It decides which app, not whether: the clients are still named in `GOOGLE_AND_PASSWORD_CLIENTS` or
+  `GOOGLE_FEDERATED_CLIENTS`.
+- A client named that is not registered is warned about at start-up: a mistyped one goes on using the first app.
+- Name every client of the application, so its people see one name.
+- A Google person has the same id at both apps, so moving a client changes nobody's account or subject. A sign-in
+  under way while the setting changes is refused, and works when started again.
 
 ### The language of the sign-in page
 

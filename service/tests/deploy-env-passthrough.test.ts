@@ -61,6 +61,12 @@ describe.skipIf(!hasRepoTree)('deployment config actually reaches the container'
     expect(interpolatedByCompose().has('GOOGLE_AND_PASSWORD_CLIENTS')).toBe(true);
   });
 
+  // All three dropped, the second app's clients would show people the first app's name, with no error anywhere (US-0596).
+  it('forwards the second Google app, without which its clients use the first', () => {
+    const forwarded = interpolatedByCompose();
+    for (const name of ['GOOGLE_SECOND_CLIENT_ID', 'GOOGLE_SECOND_CLIENT_SECRET', 'GOOGLE_SECOND_APP_CLIENTS']) expect(forwarded.has(name), name).toBe(true);
+  });
+
   // Dropped, a sign-up week would begin at midnight UTC, with no error anywhere (US-0577).
   it('forwards REALM_TIME_ZONE, without which a sign-up week begins in UTC', () => {
     expect(interpolatedByCompose().has('REALM_TIME_ZONE')).toBe(true);

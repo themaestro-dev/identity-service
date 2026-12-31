@@ -199,7 +199,8 @@ export const CONFIG = {
     // send no `Origin` and are unaffected. Empty (default) → no browser origins accepted.
     allowedOrigins: parseOrigins(process.env.MCP_ALLOWED_ORIGINS)
   },
-  // Upstream Google OIDC app (RQ-0001). A single Google app per deployment federates user login;
+  // Upstream Google OIDC app (RQ-0001). One Google app per deployment federates user login, and a second may
+  // serve the clients named for it (`second`, below; oauth/google-apps.ts);
   // the issued user token's `aud` is still per-consumer (oauth_clients.audience), not Google's.
   // Endpoints are overridable so tests can inject a stub IdP with no network.
   google: {
@@ -215,6 +216,13 @@ export const CONFIG = {
     // Which clients' sign-in page offers Google first and a password beside it (maestro ADR-0101 §8). Each
     // one's application must ask for the account id as subject, or the service does not start.
     offerBothClients: parseList(process.env.GOOGLE_AND_PASSWORD_CLIENTS),
+    // A Google app of their own for the clients named here (maestro US-0596); all three, or none. It says which
+    // app, not whether: that a client goes to Google at all is still the two lists' above.
+    second: {
+      clientId: process.env.GOOGLE_SECOND_CLIENT_ID ?? '',
+      clientSecret: process.env.GOOGLE_SECOND_CLIENT_SECRET ?? '',
+      clients: parseList(process.env.GOOGLE_SECOND_APP_CLIENTS)
+    },
     // Where Google redirects back to this service; must be a registered redirect URI on the Google app.
     redirectUri: process.env.GOOGLE_REDIRECT_URI ?? ''
   },
