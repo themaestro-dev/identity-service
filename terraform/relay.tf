@@ -152,6 +152,7 @@ resource "aws_scheduler_schedule" "relay" {
 
 # The relay failed; events stay pending in the outbox.
 resource "aws_cloudwatch_metric_alarm" "relay_errors" {
+  count               = var.alarms_enabled ? 1 : 0
   alarm_name          = "${local.relay_name}-errors"
   alarm_description   = "identity-service's relay errored; principal events stay pending in the outbox."
   namespace           = "AWS/Lambda"
@@ -170,6 +171,7 @@ resource "aws_cloudwatch_metric_alarm" "relay_errors" {
 
 # The relay did not run. Silence is the failure a component cannot report about itself.
 resource "aws_cloudwatch_metric_alarm" "relay_silent" {
+  count               = var.alarms_enabled ? 1 : 0
   alarm_name          = "${local.relay_name}-silent"
   alarm_description   = "identity-service's relay has not run in fifteen minutes."
   namespace           = "AWS/Lambda"
@@ -189,6 +191,7 @@ resource "aws_cloudwatch_metric_alarm" "relay_silent" {
 # The spine refused an event. That workspace's relay stops where it stands, by design, until a person
 # looks; the relay reports it as a metric in its log line (embedded metric format, `maestro/spine`).
 resource "aws_cloudwatch_metric_alarm" "relay_refused" {
+  count               = var.alarms_enabled ? 1 : 0
   alarm_name          = "${local.relay_name}-refused"
   alarm_description   = "The spine refused an event from identity-service; that workspace's relay is stopped until a person looks."
   namespace           = "maestro/spine"

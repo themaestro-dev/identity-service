@@ -213,6 +213,7 @@ resource "aws_apigatewayv2_api_mapping" "this" {
 
 # The realm is answering with errors: the function failed, timed out or the database is unreachable.
 resource "aws_cloudwatch_metric_alarm" "api_5xx" {
+  count               = var.alarms_enabled ? 1 : 0
   alarm_name          = "${var.name}-api-5xx"
   alarm_description   = "identity-service's API returned 5xx: tokens, JWKS or the login are failing."
   namespace           = "AWS/ApiGateway"

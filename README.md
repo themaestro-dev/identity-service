@@ -249,7 +249,7 @@ earlier self-hosted deploy, seed and migration workflows are gone.
 | Signing keys | generated on first use and kept in the table (`key_store` items), AES-256-GCM under `OAUTH_KEY_PASSPHRASE` — nothing on disk, nothing in another AWS service |
 | Relay | a scheduled Lambda (every minute, one invocation at a time) runs the spine's relay handler over this service's outbox ([ADR-0022](docs/design/decisions/0022-maestro-principal-ids-and-lifecycle-events.md) §5) into the archive bucket and the FIFO topic the spine's module owns; its role is its log, the table and the spine's `relay_policy_json`, attached unchanged; it holds no secret |
 | Backups | a scheduled Lambda (02:30 UTC nightly) pages the whole table to a versioned, encrypted, never-public S3 bucket, one file per item kind; expires by a lifecycle rule; alarms on an error and on silence. Point-in-time recovery on the table is the second line |
-| Alarms | API 5xx (≥ 5 in 5 min); backup errors (≥ 1 in a day), backup silent (no invocation in a day — missing data breaches); relay errors (≥ 1 in an hour), relay silent (no invocation in 15 min — missing data breaches), relay refused (the spine refused an event — `maestro/spine` `Refused`, `function=relay`, `component=identity`; that workspace's relay is stopped until a person looks) |
+| Alarms | API 5xx (≥ 5 in 5 min); backup errors (≥ 1 in a day), backup silent (no invocation in a day — missing data breaches); relay errors (≥ 1 in an hour), relay silent (no invocation in 15 min — missing data breaches), relay refused (the spine refused an event — `maestro/spine` `Refused`, `function=relay`, `component=identity`; that workspace's relay is stopped until a person looks). All six are left out with `alarms_enabled = false` |
 
 **Bundles.** `npm run bundle` in `service/` (Node 22) esbuilds the server to `bundle/service.zip` — one
 `index.mjs` plus `run.sh` for the Web Adapter's zip mode — the backup to `bundle/backup.zip` and the relay
@@ -282,6 +282,7 @@ pipeline builds it at the tag it deploys.
 | `memory_mb`, `timeout_seconds` | `1024`, `29` | the service function; 29 s is the ceiling under the HTTP API's 30 s integration timeout |
 | `backup_memory_mb`, `backup_timeout_seconds` | `1024`, `900` | the backup holds the whole table in memory, grouped by kind |
 | `log_retention_days` | `90` | |
+| `alarms_enabled` | `true` | whether the module makes its six alarms. `false` makes none, and nothing is told when the API returns 5xx, the backup or the relay fails or stops running, or the spine refuses an event; the functions, logs and metrics are unchanged |
 | `alarm_actions` | `[]` | ARNs the alarms notify — the tenant's ops-signals topic |
 | `tags` | `{}` | |
 

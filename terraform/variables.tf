@@ -217,6 +217,13 @@ variable "log_retention_days" {
   default = 90
 }
 
+variable "alarms_enabled" {
+  description = "Whether the module makes its CloudWatch alarms. Off, it makes none, and nothing is told of what they watch; the logs and metrics stay."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
 variable "alarm_actions" {
   description = "ARNs notified when the API returns 5xx, the backup or the relay errors or fails to run, or the spine refuses an event — the tenant's ops-signals topic, once work-service listens to it."
   type        = list(string)

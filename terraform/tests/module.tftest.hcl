@@ -208,7 +208,7 @@ run "defaults" {
     error_message = "the $default stage, auto-deployed, so the endpoint has no stage path"
   }
   assert {
-    condition     = aws_cloudwatch_metric_alarm.api_5xx.threshold == 5 && aws_cloudwatch_metric_alarm.api_5xx.period == 300
+    condition     = aws_cloudwatch_metric_alarm.api_5xx[0].threshold == 5 && aws_cloudwatch_metric_alarm.api_5xx[0].period == 300
     error_message = "5xx alarms at five in five minutes"
   }
 
@@ -218,11 +218,11 @@ run "defaults" {
     error_message = "the backup runs at 02:30 UTC nightly"
   }
   assert {
-    condition     = aws_cloudwatch_metric_alarm.backup_silent.treat_missing_data == "breaching" && aws_cloudwatch_metric_alarm.backup_silent.period == 86400
+    condition     = aws_cloudwatch_metric_alarm.backup_silent[0].treat_missing_data == "breaching" && aws_cloudwatch_metric_alarm.backup_silent[0].period == 86400
     error_message = "a backup that never reports is an alarm, not a quiet day"
   }
   assert {
-    condition     = aws_cloudwatch_metric_alarm.backup_errors.threshold == 1 && aws_cloudwatch_metric_alarm.backup_errors.period == 86400
+    condition     = aws_cloudwatch_metric_alarm.backup_errors[0].threshold == 1 && aws_cloudwatch_metric_alarm.backup_errors[0].period == 86400
     error_message = "one backup error in a day alarms"
   }
   assert {
@@ -322,15 +322,15 @@ run "defaults" {
     error_message = "a tick the scheduler could not deliver is retried twice and dropped after five minutes"
   }
   assert {
-    condition     = aws_cloudwatch_metric_alarm.relay_errors.threshold == 1 && aws_cloudwatch_metric_alarm.relay_errors.period == 3600
+    condition     = aws_cloudwatch_metric_alarm.relay_errors[0].threshold == 1 && aws_cloudwatch_metric_alarm.relay_errors[0].period == 3600
     error_message = "one relay error in an hour alarms"
   }
   assert {
-    condition     = aws_cloudwatch_metric_alarm.relay_silent.treat_missing_data == "breaching" && aws_cloudwatch_metric_alarm.relay_silent.period == 900 && aws_cloudwatch_metric_alarm.relay_silent.comparison_operator == "LessThanThreshold"
+    condition     = aws_cloudwatch_metric_alarm.relay_silent[0].treat_missing_data == "breaching" && aws_cloudwatch_metric_alarm.relay_silent[0].period == 900 && aws_cloudwatch_metric_alarm.relay_silent[0].comparison_operator == "LessThanThreshold"
     error_message = "a relay that has not run in fifteen minutes is an alarm, not a quiet quarter-hour"
   }
   assert {
-    condition     = aws_cloudwatch_metric_alarm.relay_refused.namespace == "maestro/spine" && aws_cloudwatch_metric_alarm.relay_refused.metric_name == "Refused" && aws_cloudwatch_metric_alarm.relay_refused.dimensions["function"] == "relay" && aws_cloudwatch_metric_alarm.relay_refused.dimensions["component"] == "identity"
+    condition     = aws_cloudwatch_metric_alarm.relay_refused[0].namespace == "maestro/spine" && aws_cloudwatch_metric_alarm.relay_refused[0].metric_name == "Refused" && aws_cloudwatch_metric_alarm.relay_refused[0].dimensions["function"] == "relay" && aws_cloudwatch_metric_alarm.relay_refused[0].dimensions["component"] == "identity"
     error_message = "a refused event is an alarm on the spine's metric for this component"
   }
   assert {
@@ -487,4 +487,27 @@ run "rejects_an_archive_missing_a_name" {
   }
 
   expect_failures = [var.archive]
+}
+
+run "alarms_on_by_default" {
+  command = plan
+  assert {
+    condition     = length(aws_cloudwatch_metric_alarm.api_5xx) == 1 && length(aws_cloudwatch_metric_alarm.backup_errors) == 1 && length(aws_cloudwatch_metric_alarm.backup_silent) == 1 && length(aws_cloudwatch_metric_alarm.relay_errors) == 1 && length(aws_cloudwatch_metric_alarm.relay_silent) == 1 && length(aws_cloudwatch_metric_alarm.relay_refused) == 1
+    error_message = "a root that says nothing of alarms_enabled gets every alarm"
+  }
+}
+
+run "alarms_switched_off" {
+  command = plan
+  variables {
+    alarms_enabled = false
+  }
+  assert {
+    condition     = length(aws_cloudwatch_metric_alarm.api_5xx) == 0 && length(aws_cloudwatch_metric_alarm.backup_errors) == 0 && length(aws_cloudwatch_metric_alarm.backup_silent) == 0 && length(aws_cloudwatch_metric_alarm.relay_errors) == 0 && length(aws_cloudwatch_metric_alarm.relay_silent) == 0 && length(aws_cloudwatch_metric_alarm.relay_refused) == 0
+    error_message = "switched off, the module makes no alarm"
+  }
+  assert {
+    condition     = aws_lambda_function.relay.function_name == "maestro-identity-relay" && aws_lambda_function.backup.function_name == "maestro-identity-backup" && length(aws_cloudwatch_log_group.relay.name) > 0
+    error_message = "what the alarms watched is made as before"
+  }
 }
