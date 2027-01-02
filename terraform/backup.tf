@@ -218,6 +218,7 @@ resource "aws_scheduler_schedule" "backup" {
 
 # The backup failed.
 resource "aws_cloudwatch_metric_alarm" "backup_errors" {
+  count               = var.alarms_enabled ? 1 : 0
   alarm_name          = "${local.backup_name}-errors"
   alarm_description   = "identity-service's backup errored; there is no recovery point for today."
   namespace           = "AWS/Lambda"
@@ -236,6 +237,7 @@ resource "aws_cloudwatch_metric_alarm" "backup_errors" {
 
 # The backup did not run. Silence is the failure a job cannot report about itself.
 resource "aws_cloudwatch_metric_alarm" "backup_silent" {
+  count               = var.alarms_enabled ? 1 : 0
   alarm_name          = "${local.backup_name}-silent"
   alarm_description   = "identity-service's backup has not run in a day."
   namespace           = "AWS/Lambda"
